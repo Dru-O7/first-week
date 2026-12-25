@@ -5,23 +5,28 @@ import type { Commit, Files, Repo } from './repo';
 import { NOT_HERE, done, look, noFile, refuse } from './result';
 import type { Result, Runner } from './result';
 import { save } from './save';
+import { clone, pull, push, remote } from './remote';
 import { status } from './status';
 import { closest, split } from './words';
 
-export const COMMANDS = ['init', 'status', 'add', 'commit', 'diff', 'log', 'restore', 'switch', 'branch', 'merge'] as const;
+export const COMMANDS = ['init', 'status', 'add', 'commit', 'diff', 'log', 'restore', 'switch', 'branch', 'merge', 'remote', 'push', 'pull', 'clone'] as const;
 export type Command = (typeof COMMANDS)[number];
 const isCommand = (word: string): word is Command => (COMMANDS as readonly string[]).includes(word);
 
 /** Real commands the game doesn't need, so they aren't mistaken for typos. */
 const OTHERS = [
-  'am', 'apply', 'archive', 'bisect', 'blame', 'checkout', 'cherry-pick', 'clean', 'clone', 'config', 'describe', 'fetch', 'format-patch', 'gc', 'grep',
-  'help', 'mv', 'notes', 'pull', 'push', 'rebase', 'reflog', 'remote', 'reset', 'revert', 'rm', 'shortlog', 'show', 'stash', 'submodule', 'tag', 'worktree',
+  'am', 'apply', 'archive', 'bisect', 'blame', 'checkout', 'cherry-pick', 'clean', 'config', 'describe', 'fetch', 'format-patch', 'gc', 'grep',
+  'help', 'mv', 'notes', 'rebase', 'reflog', 'reset', 'revert', 'rm', 'shortlog', 'show', 'stash', 'submodule', 'tag', 'worktree',
 ];
 
 const RUN: Record<Command, Runner> = {
   switch: switchTo,
   branch,
   merge,
+  remote,
+  push,
+  pull,
+  clone,
   init: (repo, words) => {
     if (words.length > 0) return refuse(repo, 'init', [], NOT_HERE);
     return done({ ...repo, started: true }, 'init', [`${repo.started ? 'Reinitialized existing' : 'Initialized empty'} Git repository in ~/project/.git/`]);
@@ -67,7 +72,10 @@ const RUN: Record<Command, Runner> = {
     if (words.length > 0 && words.join(' ') !== '--oneline') return refuse(repo, 'log', [], NOT_HERE);
     const last = lastCommit(repo);
     if (!last) return refuse(repo, 'log', [`fatal: your current branch '${repo.head}' does not have any commits yet`], { say: "There are no saves to show yet." });
-    const at = (id: string): readonly string[] => Object.keys(repo.branches).filter((name) => repo.branches[name] === id && name !== repo.head).sort().reverse();
+    const at = (id: string): readonly string[] => [
+      ...Object.keys(repo.tracking).filter((name) => repo.tracking[name] === id).sort().reverse().map((name) => `origin/${name}`),
+      ...Object.keys(repo.branches).filter((name) => repo.branches[name] === id && name !== repo.head).sort().reverse(),
+    ];
     const label = ({ id }: Commit): string => {
       const names = [...(id === last.id ? [`HEAD -> ${repo.head}`] : []), ...at(id)];
       return names.length > 0 ? ` (${names.join(', ')})` : '';
@@ -76,7 +84,7 @@ const RUN: Record<Command, Runner> = {
     const newest = repo.commits.filter(({ id }) => history.has(id)).reverse();
     if (words.length > 0) return look(repo, 'log', newest.map((commit) => `${commit.id.slice(0, 7)}${label(commit)} ${commit.message}`));
     const both = ({ parents }: Commit): readonly string[] => (parents.length > 1 ? [`Merge: ${parents.map((id) => id.slice(0, 7)).join(' ')}`] : []);
-    return look(repo, 'log', newest.flatMap((commit, i) => [...(i > 0 ? [''] : []), `commit ${commit.id}${label(commit)}`, ...both(commit), 'Author: You <you@example.com>', `Date:   ${commit.date} +0000`, '', `    ${commit.message}`]));
+    return look(repo, 'log', newest.flatMap((commit, i) => [...(i > 0 ? [''] : []), `commit ${commit.id}${label(commit)}`, ...both(commit), `Author: ${authorOf(commit)}`, `Date:   ${commit.date} +0000`, '', `    ${commit.message}`]));
   },
   restore: (repo, words) => {
     const unstage = words.includes('--staged');
@@ -101,6 +109,12 @@ const RUN: Record<Command, Runner> = {
   },
 };
 
+/** Coworkers are called by their name, and the player is "You". */
+function authorOf({ by }: Commit): string {
+  const name = by === undefined ? 'you' : by;
+  return `${name.charAt(0).toUpperCase()}${name.slice(1)} <${name}@example.com>`;
+}
+
 /** Runs one line the way a terminal would. */
 export function run(repo: Repo, line: string): Result {
   const { words, open } = split(line);
@@ -108,7 +122,7 @@ export function run(repo: Repo, line: string): Result {
   if (open) return refuse(repo, null, [], { say: 'The message needs a quote at the end too.', fix: `${line.trim()}"` });
   if (git === undefined) return refuse(repo, null, [], { say: 'Type a command, or tap the words below.' });
   if (git !== 'git') {
-    const meant = (closest(git, ['git']) || [...git.toLowerCase()].sort().join('') === 'git') ? words.slice(1).join(' ') : isCommand(git.toLowerCase()) ? [git.toLowerCase(), ...words.slice(1)].join(' ') : '';
+    const meant = (closest(git, ['git']) || [...git.toLowerCase()].sort().join('') === 'git') ? words.slice(1).join(' ') : isCommand(git.toLowerCase()) ? [git.toLowerCase(), ...words.slice(1)].join(' ') : /^https?:/.test(git) && repo.origin === null ? `${repo.started ? 'remote add origin' : 'clone'} ${git}` : '';
     return refuse(repo, null, [`command not found: ${git}`], { say: 'Every command here starts with `git`.', ...(meant === '' ? {} : { fix: `git ${meant}` }) });
   }
   if (command === undefined) return refuse(repo, null, ['usage: git <command>'], { say: 'Tell Git what to do after the word `git`.' });
@@ -117,7 +131,7 @@ export function run(repo: Repo, line: string): Result {
     const near = closest(command, COMMANDS);
     return refuse(repo, null, [`git: '${command}' is not a git command. See 'git --help'.`], near ? { say: 'That looks like a typo.', fix: [`git ${near}`, ...rest.map((word) => (/\s/.test(word) ? `"${word}"` : word))].join(' ') } : { say: "Git doesn't know that word." });
   }
-  if (!repo.started && command !== 'init') return refuse(repo, command, ['fatal: not a git repository (or any of the parent directories): .git'], { say: "Git isn't watching this folder yet.", fix: 'git init' });
+  if (!repo.started && command !== 'init' && command !== 'clone') return refuse(repo, command, ['fatal: not a git repository (or any of the parent directories): .git'], { say: "Git isn't watching this folder yet.", fix: 'git init' });
   if (rest.some((word) => word === '&&' || word === ';')) return refuse(repo, command, [], { say: 'Try one command at a time.' });
   return RUN[command](repo, rest);
 }

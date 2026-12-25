@@ -1,7 +1,9 @@
 import { folderChanges, get, run, stagedChanges } from './git/index';
 import type { Repo, Result } from './git/index';
+import { isAct, perform } from './github/site';
+import type { Act } from './github/site';
 import { keepLine, wayTo } from './plan';
-import { DAYS, FIRST_HINT, PRACTICE, SKILLS, begin, isTaskId, namesFor, skillIn, taskFor } from './tasks';
+import { DAYS, FIRST_HINT, PRACTICE, SKILLS, begin, clicksOf, isTaskId, isTyped, namesFor, skillIn, taskFor } from './tasks';
 import type { Day, Keep, Mood, Skill, Step, Task, TaskId, Who } from './tasks';
 
 // The whole game as plain data and pure functions. The screen only shows it and passes on what the player types.
@@ -29,7 +31,7 @@ export interface Shown {
 }
 export interface Game {
   readonly version: 1;
-  readonly screen: 'intro' | 'task' | 'solved' | 'sent-home' | 'day-done';
+  readonly screen: 'intro' | 'day-intro' | 'task' | 'solved' | 'sent-home' | 'day-done';
   readonly day: number;
   /** How many times a day was started again. File names and messages follow from it. */
   readonly turn: number;
@@ -64,8 +66,8 @@ const WORDS_AT_ONCE = 5;
 /** The commands to offer for tapping: the ones this task needs, filled up with others, newest first. */
 export function offered(game: Game): readonly Skill[] {
   const next = skillIn(nextStep(game));
-  const needed = new Set<Skill>([...taskOf(game).uses, ...(next ? [next] : [])].filter((skill) => skill !== 'conflict'));
-  const newest: readonly Skill[] = [...known(game)].reverse().filter((skill) => skill !== 'conflict');
+  const needed = new Set<Skill>([...taskOf(game).uses, ...(next ? [next] : [])].filter(isTyped));
+  const newest: readonly Skill[] = [...known(game)].reverse().filter(isTyped);
   const extra = newest.filter((skill) => !needed.has(skill)).slice(0, Math.max(0, WORDS_AT_ONCE - needed.size));
   return SKILLS.filter((skill) => needed.has(skill) || extra.includes(skill)).reverse();
 }
@@ -95,6 +97,8 @@ export function newGame(): Game {
 }
 
 export const startDay = (game: Game, day = game.day): Game => enter({ ...game, day, patience: PATIENCE }, 0);
+/** The first time, some days have something to explain before they start. */
+export const openDay = (game: Game, day: number): Game => ({ ...startDay(game, day), screen: DAYS[day]?.intro === undefined ? 'task' : 'day-intro' });
 /** The same day with other files and messages. What the player finds hard is remembered. */
 export const restartDay = (game: Game, day = game.day): Game => startDay({ ...game, turn: game.turn + 1 }, day);
 export const nextTask = (game: Game): Game => (game.screen === 'solved' ? enter(game, game.step + 1) : game);
@@ -112,6 +116,7 @@ export function hint(game: Game): Game {
   const skill = skillIn(step);
   if (game.hints === 0 && skill) return { ...game, hints: 1, said: priya('calm', FIRST_HINT[skill]) };
   const stumbled = taskOf(game).teaches ? game.stumbled : stumble(game, skill);
+  if (typeof step === 'object' && isAct(step)) return { ...game, hints: 2, stumbled, said: priya('happy', clicksOf(step)) };
   if (typeof step === 'object') return { ...game, hints: 2, stumbled, said: priya('happy', `Tap "${get({ ...game.repo.merging?.files[step.file] }, step.keep)?.trim() ?? ''}".`) };
   return { ...game, hints: 2, stumbled, said: priya('happy', 'Here is the whole command.', step) };
 }
@@ -129,10 +134,27 @@ export function keep(game: Game, choice: Keep): Game {
   return guided({ ...game, repo: keepLine(game.repo, choice), hints: 0, said: null }, taskOf(game));
 }
 
+/** Does something on the GitHub page. Clicks never cost anything, and one that would ruin the task is taken back. */
+export function click(game: Game, act: Act): Game {
+  if (game.screen !== 'task') return game;
+  const task = taskOf(game);
+  const repo = perform(game.repo, act);
+  if (repo === game.repo) return game;
+  const next: Game = { ...game, repo, shown: null, said: null, beat: game.beat + 1 };
+  if (task.done(repo, null)) return solve(next, task);
+  const stop = task.stop?.(repo) ?? (wayTo(task, repo) === null ? "We don't need that right now." : null);
+  if (stop !== null) return { ...game, said: priya('calm', stop) };
+  return guided({ ...next, hints: 0 }, task);
+}
+
 /** Says in one sentence what a command that didn't help has done. */
 function whyNot(task: Task, before: Repo, after: Repo, command: string | null): string {
   if (task.look) return "That's a real command, but this time we only need a look.";
   if (command === 'init') return 'Git was already watching this folder.';
+  if (command === 'remote') return 'GitHub has no repository at that address.';
+  if (command === 'push') return JSON.stringify(before.online) === JSON.stringify(after.online) ? 'GitHub already has all of that.' : `That sent something else than we need.`;
+  if (command === 'pull') return 'There was nothing new that we need.';
+  if (command === 'clone') return 'That copied another project.';
   if (command === 'merge' && JSON.stringify(before.branches) === JSON.stringify(after.branches)) return before.merging ? 'That stopped the merge.' : 'There was nothing new to bring in.';
   if (command === 'merge') return `That changed \`${after.head}\`, which isn't what we want.`;
   if (command === 'switch' && before.head === after.head) return `You already were on \`${after.head}\`.`;
@@ -208,13 +230,24 @@ function isMerging(value: unknown): boolean {
 function isRepo(value: unknown): boolean {
   if (!isRecord(value) || !isMerging(value['merging']) || typeof value['started'] !== 'boolean' || typeof value['head'] !== 'string') return false;
   if (!isText(value['folder']) || !isText(value['staged']) || !isText(value['branches']) || !Array.isArray(value['commits'])) return false;
-  return value['commits'].every((commit) => isRecord(commit) && isText(commit['files']) && Array.isArray(commit['parents']) && ['id', 'message', 'date', 'branch'].every((key) => typeof commit[key] === 'string'));
+  if (!isOnline(value['online']) || (value['origin'] !== null && typeof value['origin'] !== 'string') || !isText(value['tracking']) || !Array.isArray(value['upstream'])) return false;
+  return areCommits(value['commits']);
+}
+
+const areCommits = (value: readonly unknown[]): boolean => value.every((commit) => isRecord(commit) && isText(commit['files']) && Array.isArray(commit['parents']) && ['id', 'message', 'date', 'branch'].every((key) => typeof commit[key] === 'string'));
+
+function isOnline(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const numbered = (list: unknown): boolean => Array.isArray(list) && list.every((one) => isRecord(one) && isCount(one['number'], 1e6) && typeof one['title'] === 'string' && typeof one['body'] === 'string' && typeof one['by'] === 'string');
+  return Object.values(value).every((site) => isRecord(site) && typeof site['name'] === 'string' && isText(site['branches']) && Array.isArray(site['commits']) && areCommits(site['commits']) && numbered(site['issues']) && numbered(site['pulls']));
 }
 
 export const save = (game: Game): string => JSON.stringify({ ...game, said: null, shown: null });
 
 /** The first version of the game ended after task 5. Whoever finished it goes on with task 6. */
 function older(value: unknown): unknown {
+  // Before Day 3 there was no GitHub yet.
+  if (isRecord(value) && isRecord(value['repo']) && value['repo']['online'] === undefined) return older({ ...value, repo: { ...value['repo'], origin: null, tracking: {}, upstream: [], online: {} } });
   if (!isRecord(value) || value['day'] !== undefined || value['version'] !== 1) return value;
   if (value['screen'] !== 'finished' || !isRecord(value['skills']) || !isCount(value['turn'], 1e6)) return null;
   return enter({ ...newGame(), turn: value['turn'] as number, skills: value['skills'] as Game['skills'], patience: PATIENCE }, 7);
@@ -226,7 +259,7 @@ export function load(text: string | null): Game {
     const value: unknown = older(JSON.parse(text ?? 'null'));
     if (!isRecord(value) || value['version'] !== 1 || !isTaskId(value['task']) || !isRepo(value['repo'])) return newGame();
     if (!isCount(value['day'], DAYS.length - 1) || !isCount(value['step'], (DAYS[value['day'] as number]?.steps.length ?? 0) - 1) || !isCount(value['turn'], 1e6) || !isCount(value['patience'], PATIENCE) || !isCount(value['hints'], 2)) return newGame();
-    if (!['intro', 'task', 'solved', 'sent-home', 'day-done'].includes(value['screen'] as string)) return newGame();
+    if (!['intro', 'day-intro', 'task', 'solved', 'sent-home', 'day-done'].includes(value['screen'] as string)) return newGame();
     if (!Array.isArray(value['stumbled']) || !isRecord(value['skills'])) return newGame();
     if (!Object.values(value['skills']).every((skill) => isRecord(skill) && isCount(skill['shaky'], 1e6) && isCount(skill['alone'], 1e6))) return newGame();
     return { ...(value as unknown as Game), said: null, shown: null, beat: 0 };

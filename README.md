@@ -4,7 +4,7 @@ A small, funny browser game that teaches Git and GitHub to people who have never
 
 Everything runs in the browser. There is no server, no account and no tracking.
 
-**Done so far:** Day 1 (saving, looking back, undoing) and Day 2 (branches, merging, a conflict). The full plan is in [prd.md](prd.md).
+**Done so far:** Day 1 (saving, looking back, undoing), Day 2 (branches, merging, a conflict) and Day 3 (a practice GitHub page: push, pull, pull requests, issues). The full plan is in [prd.md](prd.md).
 
 ## Run it
 
@@ -28,7 +28,8 @@ npm run dev
 | Path | What it holds |
 |---|---|
 | `src/git/` | A small Git simulator made of pure functions |
+| `src/github/` | The practice GitHub: repositories, issues and pull requests |
 | `src/tasks.ts` | Every task: who asks, the goal, the start, the solution and the replies |
 | `src/plan.ts` | Finds the shortest way to a goal, for hints and patience |
 | `src/game.ts` | The days, patience, practice tasks and saving |
-| `src/ui/` | Svelte components |
+| `src/ui/` | Svelte components. The practice GitHub page is in `src/ui/page/` |

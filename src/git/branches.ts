@@ -1,7 +1,8 @@
 import { changes, folderChanges, get, historyOf, lastCommit, put, savedFiles, tipOf } from './repo';
-import type { Files, Merging, Repo } from './repo';
+import type { Commit, Files, Merging, Repo } from './repo';
 import { NOT_HERE, done, look, refuse } from './result';
 import type { Help, Result, Runner } from './result';
+import { sinceGitHub, track } from './remote';
 import { save, stat } from './save';
 import { closest } from './words';
 
@@ -71,13 +72,17 @@ export const switchTo: Runner = (repo, words) => {
   }
   if (first.startsWith('-')) return refuse(repo, 'switch', [], NOT_HERE);
   if (name !== undefined) return refuse(repo, 'switch', ['fatal: only one reference expected'], { say: 'Name one branch only.' });
-  const target = tipOf(repo, first);
+  if (first.startsWith('origin/') && Object.hasOwn(repo.tracking, first.slice(7))) return refuse(repo, 'switch', [`fatal: a branch is expected, got remote branch '${first}'`], { say: 'Leave out `origin/`.', fix: `git switch ${first.slice(7)}` });
+  // A branch that's only on GitHub so far gets a copy here.
+  const fresh = !Object.hasOwn(repo.branches, first) && Object.hasOwn(repo.tracking, first);
+  const target = fresh ? repo.commits.find(({ id }) => id === repo.tracking[first]) : tipOf(repo, first);
   if (!target) return refuse(repo, 'switch', [`fatal: invalid reference: ${first}`], noBranch(repo, first, 'git switch'));
-  if (first === repo.head && !repo.merging) return done(repo, 'switch', [...carried(repo), `Already on '${first}'`]);
+  if (first === repo.head && !repo.merging) return done(repo, 'switch', [...carried(repo), `Already on '${first}'`, ...sinceGitHub(repo)]);
   if (repo.merging) return merging;
   const move = moveTo(repo, target.files);
-  const next: Repo = { ...repo, head: first, folder: move.folder, staged: move.staged };
-  return blocked(repo, 'switch', move) ?? done(next, 'switch', [...carried(next), `Switched to branch '${first}'`]);
+  const moved: Repo = { ...repo, head: first, folder: move.folder, staged: move.staged };
+  const next = fresh ? track({ ...moved, branches: { ...repo.branches, [first]: target.id } }, first) : moved;
+  return blocked(repo, 'switch', move) ?? done(next, 'switch', [...carried(next), ...(fresh ? [`branch '${first}' set up to track 'origin/${first}'.`, `Switched to a new branch '${first}'`] : [`Switched to branch '${first}'`, ...sinceGitHub(next)])]);
 };
 
 /** The unsaved work that came along, as Git lists it. */
@@ -104,12 +109,20 @@ function clash(ours: string, theirs: string, name: string): string {
   return [...a.slice(0, start), '<<<<<<< HEAD', ...middle(a), '=======', ...middle(b), `>>>>>>> ${name}`, ...a.slice(a.length - end)].join('\n');
 }
 
+/** Moves the branch along to a newer commit that already holds everything it has. */
+export function forward(repo: Repo, command: 'merge' | 'pull', ours: Commit, other: Commit): Result {
+  const move = moveTo(repo, other.files);
+  const next: Repo = { ...repo, folder: move.folder, staged: move.staged, branches: { ...repo.branches, [repo.head]: other.id } };
+  return blocked(repo, 'merge', move) ?? done(next, command, [`Updating ${ours.id.slice(0, 7)}..${other.id.slice(0, 7)}`, 'Fast-forward', ...stat(ours.files, other.files)]);
+}
+
 export const merge: Runner = (repo, words) => {
   const [name, extra] = words;
   if (name === '--abort' && extra === undefined) return abort(repo);
   if (name?.startsWith('-') || extra !== undefined) return refuse(repo, 'merge', [], NOT_HERE);
   if (name === undefined) return refuse(repo, 'merge', ['fatal: No remote for the current branch.'], { say: 'Put a branch name after `git merge`.' });
   if (repo.merging) return refuse(repo, 'merge', [repo.merging.open.length > 0 ? 'error: Merging is not possible because you have unmerged files.' : 'fatal: You have not concluded your merge (MERGE_HEAD exists).'], { say: 'Finish the merge you started first.' });
+  if (name.startsWith('origin/')) return refuse(repo, 'merge', [], NOT_HERE);
   const other = tipOf(repo, name);
   const ours = lastCommit(repo);
   if (!other) return refuse(repo, 'merge', [`merge: ${name} - not something we can merge`], noBranch(repo, name, 'git merge'));
@@ -117,11 +130,7 @@ export const merge: Runner = (repo, words) => {
   const [mine, others] = [historyOf(repo, ours.id), historyOf(repo, other.id)];
   if (mine.has(other.id)) return done(repo, 'merge', ['Already up to date.']);
 
-  if (others.has(ours.id)) {
-    const move = moveTo(repo, other.files);
-    const next: Repo = { ...repo, folder: move.folder, staged: move.staged, branches: { ...repo.branches, [repo.head]: other.id } };
-    return blocked(repo, 'merge', move) ?? done(next, 'merge', [`Updating ${ours.id.slice(0, 7)}..${other.id.slice(0, 7)}`, 'Fast-forward', ...stat(ours.files, other.files)]);
-  }
+  if (others.has(ours.id)) return forward(repo, 'merge', ours, other);
 
   const picked = changes(ours.files, repo.staged).map((change) => change.name);
   if (picked.length > 0) return refuse(repo, 'merge', ['error: Your local changes to the following files would be overwritten by merge:', `  ${picked.join(' ')}`], { say: 'Something is still staged. Commit it before you merge.' });

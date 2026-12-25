@@ -1,3 +1,5 @@
+import type { Online } from '../github/site';
+
 // What the pretend Git remembers. Everything is plain data, so it can be saved and compared.
 
 /** File name to content. */
@@ -12,6 +14,8 @@ export interface Commit {
   readonly date: string;
   /** The branch it was made on. Real Git doesn't keep this. The picture uses it, and so do some goals. */
   readonly branch: string;
+  /** Set when a coworker made it. */
+  readonly by?: string;
 }
 
 /** A merge that stopped because both branches changed the same line. */
@@ -39,9 +43,17 @@ export interface Repo {
   /** The branch you are on. */
   readonly head: string;
   readonly merging: Merging | null;
+  /** The address called `origin`, once this folder is connected. */
+  readonly origin: string | null;
+  /** Where each branch on GitHub was, the last time Git looked. Git calls them `origin/main` and so on. */
+  readonly tracking: Readonly<Record<string, string>>;
+  /** The branches that know their partner on GitHub, so `git push` and `git pull` need no names. */
+  readonly upstream: readonly string[];
+  /** Everything on the practice GitHub. It's here so that one value holds the whole world of a task. */
+  readonly online: Online;
 }
 
-export const emptyFolder: Repo = { started: false, folder: {}, staged: {}, commits: [], branches: {}, head: 'main', merging: null };
+export const emptyFolder: Repo = { started: false, folder: {}, staged: {}, commits: [], branches: {}, head: 'main', merging: null, origin: null, tracking: {}, upstream: [], online: {} };
 
 export const get = (files: Files, name: string): string | undefined => (Object.hasOwn(files, name) ? files[name] : undefined);
 
@@ -51,13 +63,13 @@ export function put(files: Files, name: string, content: string | undefined): Fi
   return Object.fromEntries(next.sort(([a], [b]) => (a < b ? -1 : 1)));
 }
 
-const commitById = (repo: Repo, id: string | undefined): Commit | undefined => repo.commits.find((commit) => commit.id === id);
+const commitById = (repo: Pick<Repo, 'commits'>, id: string | undefined): Commit | undefined => repo.commits.find((commit) => commit.id === id);
 /** The newest commit of a branch. */
 export const tipOf = (repo: Repo, branch: string): Commit | undefined => (Object.hasOwn(repo.branches, branch) ? commitById(repo, repo.branches[branch]) : undefined);
 export const lastCommit = (repo: Repo): Commit | undefined => tipOf(repo, repo.head);
 
 /** The ids of a commit and everything before it. */
-export function historyOf(repo: Repo, id: string | undefined): ReadonlySet<string> {
+export function historyOf(repo: Pick<Repo, 'commits'>, id: string | undefined): ReadonlySet<string> {
   const found = new Set<string>();
   const open = id === undefined ? [] : [id];
   for (let next = open.pop(); next !== undefined; next = open.pop()) {

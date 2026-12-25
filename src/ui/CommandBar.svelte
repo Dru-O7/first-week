@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { folderChanges, stagedChanges } from '../git/index';
+  import { siteAt } from '../github/site';
   import type { Repo } from '../git/index';
-  import { WORDS } from '../tasks';
+  import { WORDS, isTyped } from '../tasks';
   import type { Skill } from '../tasks';
 
   let { repo, commands, note, branch, copy, onrun }: { repo: Repo; commands: readonly Skill[]; note: string; branch: string | null; copy: string | null; onrun: (line: string) => void } = $props();
@@ -10,16 +11,21 @@
   let text = $state('');
   let input = $state<HTMLInputElement>();
 
+  const isAddress = (typed: string): boolean => siteAt(repo.online, typed) !== undefined;
+  const others = (): readonly string[] => Object.keys(repo.branches).filter((name) => name !== repo.head);
+
   /** What can come next: first a command, then what belongs to it. */
   const next = $derived.by((): readonly string[] => {
     const typed = text.trim();
-    if (typed === '') return commands.flatMap((skill) => (skill === 'conflict' ? [] : WORDS[skill]));
+    if (typed === '' || isAddress(typed)) return commands.filter(isTyped).map((skill) => WORDS[skill]);
+    if (typed === 'git remote add origin' || typed === 'git clone') return Object.keys(repo.online);
+    if (typed === 'git push') return ['-u origin'];
+    if (typed === 'git push -u origin') return [...new Set([...(repo.branches[repo.head] === undefined ? [] : [repo.head]), ...others()])];
     if (typed === 'git commit') return ['-m'];
     if (typed === 'git commit -m') return [`"${note}"`];
-    const others = Object.keys(repo.branches).filter((name) => name !== repo.head);
     if (typed === 'git switch -c') return branch === null ? [] : [branch];
-    if (typed === 'git switch') return others;
-    if (typed === 'git merge') return repo.merging ? ['--abort'] : others;
+    if (typed === 'git switch') return others();
+    if (typed === 'git merge') return repo.merging ? ['--abort'] : others();
     const files = /^git (add|restore|diff)\b(.*)$/.exec(typed);
     if (!files) return [];
     const used = (files[2] ?? '').split(/\s+/);
@@ -33,8 +39,14 @@
   export function fill(line: string): void {
     text = line;
   }
+  /** Adds an address at the end of what's typed. */
+  export function paste(address: string): void {
+    if (!text.includes(address)) text = `${text.trim()} ${address}`.trim();
+    if (matchMedia('(pointer: fine)').matches) input?.focus({ preventScroll: true });
+  }
   function tap(word: string): void {
-    text = text.trim() === '' ? word : `${text.trim()} ${word}`;
+    // An address that was put in first belongs behind the command.
+    text = text.trim() === '' ? word : isAddress(text) ? `${word} ${text.trim()}` : `${text.trim()} ${word}`;
   }
   function submit(event: SubmitEvent): void {
     event.preventDefault();

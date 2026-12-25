@@ -1,12 +1,19 @@
 import { emptyFolder, get, lastCommit, run, savedFiles, stagedChanges, tipOf, write } from './git/index';
 import type { Command, Files, Repo } from './git/index';
+import { closes, isAct, perform, siteAt, tip, urlOf } from './github/site';
+import type { Act, Person, Site, Team } from './github/site';
 
 /** Everything the player learns to do. `git restore` and `git restore --staged` are two different things to learn. */
-export const SKILLS = ['init', 'status', 'add', 'commit', 'diff', 'log', 'restore', 'unstage', 'branch', 'switch', 'merge', 'conflict'] as const;
+export const SKILLS = ['init', 'status', 'add', 'commit', 'diff', 'log', 'restore', 'unstage', 'branch', 'switch', 'merge', 'conflict', 'new-repo', 'remote', 'push', 'pull', 'clone', 'open-pull', 'merge-pull', 'issue'] as const;
 export type Skill = (typeof SKILLS)[number];
 
-/** How each one starts when it's typed. A conflict is settled by tapping a line. */
-export const WORDS: Readonly<Record<Exclude<Skill, 'conflict'>, string>> = {
+/** These are done with a tap, on the line to keep or on the GitHub page. */
+const TAPPED = ['conflict', 'new-repo', 'open-pull', 'merge-pull', 'issue'] as const;
+export type Typed = Exclude<Skill, (typeof TAPPED)[number]>;
+export const isTyped = (skill: Skill): skill is Typed => !(TAPPED as readonly Skill[]).includes(skill);
+
+/** How each of the others starts when it's typed. */
+export const WORDS: Readonly<Record<Typed, string>> = {
   init: 'git init',
   status: 'git status',
   add: 'git add',
@@ -18,19 +25,24 @@ export const WORDS: Readonly<Record<Exclude<Skill, 'conflict'>, string>> = {
   branch: 'git switch -c',
   switch: 'git switch',
   merge: 'git merge',
+  remote: 'git remote add origin',
+  push: 'git push',
+  pull: 'git pull',
+  clone: 'git clone',
 };
 
-/** Something the player does: a typed line, or a tap on the line to keep. */
+/** A tap on the line to keep. */
 export interface Keep {
   readonly file: string;
   readonly keep: 'ours' | 'theirs';
 }
-export type Step = string | Keep;
+/** Something the player does: a typed line, a tap on a line, or something on the GitHub page. */
+export type Step = string | Keep | Act;
 
 export function skillIn(step: Step | undefined): Skill | undefined {
-  if (typeof step === 'object') return 'conflict';
-  const found = SKILLS.filter((skill) => skill !== 'conflict' && `${step ?? ''} `.startsWith(`${WORDS[skill]} `));
-  return found.sort((a, b) => (a === 'conflict' || b === 'conflict' ? 0 : WORDS[b].length - WORDS[a].length))[0];
+  if (typeof step === 'object') return !isAct(step) ? 'conflict' : step.act === 'open-issue' ? 'issue' : step.act;
+  const found = SKILLS.filter(isTyped).filter((skill) => `${step ?? ''} `.startsWith(`${WORDS[skill]} `));
+  return found.sort((a, b) => WORDS[b].length - WORDS[a].length)[0];
 }
 
 export type Who = 'maya' | 'leo' | 'priya' | 'sam';
@@ -55,8 +67,8 @@ export interface Names {
   readonly turn: number;
 }
 
-/** How a task's folder came to be: files that appear, and commands that were run. */
-export type Setup = readonly (Files | string)[];
+/** How a task's start came to be: files that appear, commands that were run, and what happened on GitHub. */
+export type Setup = readonly (Files | string | Act | Team)[];
 
 export interface Task {
   readonly id: string;
@@ -76,6 +88,8 @@ export interface Task {
   readonly note?: string;
   /** The branch this task makes. */
   readonly branch?: string;
+  /** Says what's wrong when a click on GitHub led somewhere the task can't go on from. That click is taken back. */
+  readonly stop?: (repo: Repo) => string | null;
   /** What Priya says before each step, in a task that shows more than one. */
   readonly guide?: (next: Step) => string;
   readonly reply: string;
@@ -122,7 +136,7 @@ export function namesFor(turn: number, place = 0): Names {
 }
 
 export function begin(setup: Setup): Repo {
-  return setup.reduce<Repo>((repo, step) => (typeof step === 'string' ? run(repo, step).repo : write(repo, step)), emptyFolder);
+  return setup.reduce<Repo>((repo, step) => (typeof step === 'string' ? run(repo, step).repo : isAct(step) ? perform(repo, step) : write(repo, step)), emptyFolder);
 }
 
 /** Keeps TypeScript from mixing up lists of different files. */
@@ -147,11 +161,73 @@ const OFFICE: Setup = [{ 'homepage.html': html('homepage') }, 'git init', 'git a
 /** The same, with something new saved on a branch of its own. */
 const madeOn = (branch: string, file: string, thing: string): Setup => [...OFFICE, `git switch -c ${branch}`, { [file]: html(thing) }, 'git add .', `git commit -m "Add ${thing}"`];
 
+// ---- Day 3 ----
+
+const APP = 'plant-app';
+const URL = urlOf(APP);
+/** The app, saved here, with an empty repository waiting on GitHub. */
+const WAITING: Setup = [...OFFICE, { act: 'new-repo', name: APP }];
+const LINKED: Setup = [...WAITING, `git remote add origin ${URL}`];
+/** The same app here and on GitHub. */
+const SHARED: Setup = [...LINKED, 'git push -u origin main'];
+const siteOf = (repo: Repo): Site | undefined => siteAt(repo.online, repo.origin)?.[1];
+/** True when the newest commit of a branch is the same here and on GitHub. */
+const sameOnline = (repo: Repo, branch: string): boolean => repo.branches[branch] !== undefined && repo.branches[branch] === siteOf(repo)?.branches[branch];
+
+/** A bug that gets fixed on a branch, and the small change Priya asks for afterwards. */
+interface Fix {
+  readonly branch: string;
+  readonly file: string;
+  readonly thing: string;
+  readonly wrong: string;
+  readonly right: string;
+  readonly better: string;
+  readonly said: string;
+  readonly reply: string;
+}
+const FIXES: readonly Fix[] = [
+  { branch: 'fix-signup', file: 'signup.html', thing: 'signup button', wrong: 'Sing up', right: 'Sign up', better: 'Join us', said: 'The button says "Sing up", so I sang for an hour. You fixed it on your branch, so send it to GitHub!', reply: 'My neighbours thank you.' },
+  { branch: 'fix-search', file: 'search.html', thing: 'search button', wrong: 'Sarch', right: 'Search', better: 'Find my plant', said: "The button says \"Sarch\", and I thought that was a plant. You fixed it on your branch, so send it to GitHub!", reply: "I've been watering a Sarch all week." },
+  { branch: 'fix-menu', file: 'menu.html', thing: 'menu button', wrong: 'Hoem', right: 'Home', better: 'My plants', said: 'The menu says "Hoem", and I\'m afraid to tap it. You fixed it on your branch, so send it to GitHub!', reply: "I tapped it, and I'm still here!" },
+];
+const button = (text: string): string => `<h1>Plants</h1>\n<button>${text}</button>\n`;
+/** The fix is saved on its branch, but only here. */
+const fixedHere = ({ branch, file, thing, wrong, right }: Fix): Setup => [...OFFICE, { [file]: button(wrong) }, 'git add .', `git commit -m "Add ${thing}"`, { act: 'new-repo', name: APP }, `git remote add origin ${URL}`, 'git push -u origin main', `git switch -c ${branch}`, { [file]: button(right) }, 'git add .', `git commit -m "Fix ${thing}"`];
+const sent = (fix: Fix): Setup => [...fixedHere(fix), `git push -u origin ${fix.branch}`];
+const asked = (fix: Fix): Setup => [...sent(fix), { act: 'open-pull', url: URL, branch: fix.branch, title: `Fix ${fix.thing}` }];
+
+interface Bug {
+  readonly title: string;
+  readonly file: string;
+  readonly thing: string;
+  readonly wrong: string;
+  readonly right: string;
+  readonly said: string;
+}
+const BUGS: readonly Bug[] = [
+  { title: 'The alarm rings at 3 am', file: 'alarm.html', thing: 'alarm time', wrong: 'Ring at 3:00', right: 'Ring at 9:00', said: 'The alarm rang at 3 am, and I watered my plants in pyjamas. Can you report that bug?' },
+  { title: 'The cactus gets water every hour', file: 'cactus.html', thing: 'cactus plan', wrong: 'Water every hour', right: 'Water every month', said: 'The app told me to water my cactus every hour, and now it swims. Can you report that bug?' },
+  { title: 'The fern is called Kevin', file: 'fern.html', thing: 'fern name', wrong: 'Name: Kevin', right: 'Name: Fern', said: 'The app calls every fern Kevin, and I only named one of them. Can you report that bug?' },
+];
+const OTHER_PROJECTS: readonly (readonly [string, string, string])[] = [
+  ['plant-jokes', 'jokes.html', 'plant jokes'],
+  ['leaf-shop', 'shop.html', 'leaf shop'],
+  ['cactus-club', 'club.html', 'cactus club'],
+];
+/** A project that so far is only on GitHub. */
+const elsewhere = ([name, file, thing]: readonly [string, string, string], by: Person): Setup => [
+  { act: 'new-repo', name },
+  { act: 'commit', url: urlOf(name), by, message: `Add ${thing}`, files: { [file]: html(thing) } },
+  { act: 'commit', url: urlOf(name), by: 'priya', message: 'Add readme', files: { 'readme.txt': `${thing}\n` } },
+];
+
 const TASK_IDS = [
   'init', 'status', 'add', 'commit', 'choose', 'diff', 'log',
   'restore', 'unstage', 'day-one-end', 'branch', 'branch-save', 'switch', 'merge',
   'conflict', 'day-two-end', 'practice-init', 'practice-status', 'practice-save', 'practice-diff', 'practice-log',
   'practice-restore', 'practice-unstage', 'practice-branch', 'practice-merge',
+  'new-repo', 'remote', 'push', 'pull', 'clone', 'push-branch', 'open-pull', 'review', 'merge-pull', 'issue', 'launch',
+  'practice-connect', 'practice-push', 'practice-pull', 'practice-clone', 'practice-ask', 'practice-issue',
 ] as const;
 export type TaskId = (typeof TASK_IDS)[number];
 
@@ -529,6 +605,283 @@ const TASKS: Readonly<Record<TaskId, Maker>> = {
     reply: "It's in, and nothing is on fire!",
     lesson: 'Go to `main` first, because `git merge` brings work to where you are.',
   }),
+  'new-repo': ({ turn }) => ({
+    id: 'new-repo',
+    from: 'maya',
+    message: at(['Our whole app lives on your laptop, and Sam just walked by with a full cup. Give it a home on GitHub too!', 'I had a bad dream about your laptop and a swimming pool. Give our app a home on GitHub!', 'If your laptop goes on holiday, so does our app. It needs a home on GitHub!'], turn),
+    goal: 'Create an empty repository on GitHub.',
+    start: OFFICE,
+    done: (repo) => Object.keys(repo.online).length > 0,
+    solution: [{ act: 'new-repo', name: APP }],
+    uses: ['new-repo'],
+    teaches: 'new-repo',
+    wanted: [],
+    reply: 'We have a home on the internet! I already told my mother.',
+    lesson: 'A repository on GitHub is an online home for one project.',
+  }),
+  remote: ({ turn }) => ({
+    id: 'remote',
+    from: 'priya',
+    message: at(['Your folder has the app, and GitHub has an empty repository. They have never met, so introduce them.', "GitHub doesn't know your folder yet, and your folder doesn't know GitHub. Let's fix that.", 'The new repository is still empty and a bit lonely. Connect your folder to it.'], turn),
+    goal: 'Connect your folder to the repository on GitHub.',
+    start: WAITING,
+    done: (repo) => siteOf(repo) !== undefined,
+    solution: [`git remote add origin ${URL}`],
+    uses: ['remote'],
+    teaches: 'remote',
+    wanted: [],
+    reply: 'They know each other now. Nothing was sent yet, so that comes next.',
+    lesson: '`git remote add origin` tells Git the address of your repository on GitHub.',
+  }),
+  push: ({ turn }) => ({
+    id: 'push',
+    from: 'sam',
+    message: at(["I'd like a copy of the app that isn't on a laptop. I just sat on mine.", 'My laptop made a sad noise, and now it smells like toast. Is the app on GitHub yet?', 'I want to see the app on GitHub, and I promise to only look. Can you send it?'], turn),
+    goal: 'Send your commits to GitHub.',
+    start: LINKED,
+    done: (repo) => sameOnline(repo, 'main'),
+    solution: ['git push -u origin main'],
+    uses: ['push'],
+    teaches: 'push',
+    wanted: [],
+    reply: "It's online! Now I can break it from anywhere.",
+    lesson: '`git push -u origin main` sends your commits, and after that `git push` is enough.',
+  }),
+  pull: ({ page, thing, turn }) => ({
+    id: 'pull',
+    from: 'priya',
+    message: at([`I added the ${thing} while you were at lunch. It's on GitHub, so go and get it.`, `The ${thing} is finished, and I pushed it to GitHub. You don't have it yet.`, `I pushed the ${thing} this morning. Get it before you go on.`], turn),
+    goal: "Get Priya's commit from GitHub.",
+    start: [...SHARED, { act: 'commit', url: URL, by: 'priya', message: `Add ${thing}`, files: { [page === 'homepage.html' ? 'help.html' : page]: html(thing) } }],
+    done: (repo) => sameOnline(repo, 'main'),
+    solution: ['git pull'],
+    uses: ['pull'],
+    teaches: 'pull',
+    wanted: [],
+    reply: 'Now we both have it, and nobody had to send an email.',
+    lesson: "`git pull` brings your team's new commits from GitHub to your computer.",
+  }),
+  clone: ({ turn }) => {
+    const project = at(OTHER_PROJECTS, turn);
+    return {
+      id: 'clone',
+      from: 'leo',
+      message: at([`We have a second project, \`${project[0]}\`, and it needs a better logo. Can you copy it to your computer?`, `Did you know about \`${project[0]}\`? I need a copy on your computer, for art.`, `Nobody has touched \`${project[0]}\` since my third logo. Copy it to your computer, please.`], turn),
+      goal: `Copy the project \`${project[0]}\` to your computer.`,
+      start: elsewhere(project, 'leo'),
+      done: (repo) => siteOf(repo) !== undefined && lastCommit(repo) !== undefined,
+      solution: [`git clone ${urlOf(project[0])}`],
+      uses: ['clone'],
+      teaches: 'clone',
+      wanted: [],
+      reply: 'You have all of it, even my old commits. Please ignore the first ten.',
+      lesson: '`git clone` makes a new folder with the whole project and all its commits.',
+    };
+  },
+  'push-branch': ({ turn }) => {
+    const fix = at(FIXES, turn);
+    return {
+      id: 'push-branch',
+      from: 'sam',
+      message: fix.said,
+      goal: `Send your branch \`${fix.branch}\` to GitHub.`,
+      start: fixedHere(fix),
+      done: (repo) => sameOnline(repo, fix.branch),
+      solution: [`git push -u origin ${fix.branch}`],
+      uses: ['push'],
+      wanted: [],
+      reply: fix.reply,
+      lesson: 'The first push of every new branch needs `-u origin` and its name.',
+    };
+  },
+  'open-pull': ({ turn }) => {
+    const fix = at(FIXES, turn);
+    return {
+      id: 'open-pull',
+      from: 'priya',
+      message: at(['Your branch is on GitHub, but the fix isn\'t in `main` yet. Ask us to add it.', 'I see your branch on GitHub. Open a pull request, so I can read it before it goes in.', "We never put things straight into `main` here, because of Sam. Ask us first."], turn),
+      goal: `Open a pull request for \`${fix.branch}\`.`,
+      start: sent(fix),
+      done: (repo) => siteOf(repo)?.pulls.some(({ branch }) => branch === fix.branch) ?? false,
+      solution: [{ act: 'open-pull', url: URL, branch: fix.branch, title: `Fix ${fix.thing}` }],
+      uses: ['open-pull'],
+      teaches: 'open-pull',
+      wanted: [],
+      reply: "I see it. I'll read it with a cup of tea.",
+      lesson: 'A pull request asks your team to add your branch to `main`.',
+    };
+  },
+  review: ({ turn }) => {
+    const fix = at(FIXES, turn);
+    return {
+      id: 'review',
+      from: 'priya',
+      message: `The button should say "${fix.better}". That change is in your folder, so save it and send it.`,
+      goal: `Save \`${fix.file}\` and send it to your pull request.`,
+      start: [...asked(fix), { act: 'review', url: URL, number: 1, by: 'priya', text: `Can the button say "${fix.better}"?` }, { [fix.file]: button(fix.better) }],
+      done: (repo) => {
+        const site = siteOf(repo);
+        return site !== undefined && get(tip(site, fix.branch)?.files ?? {}, fix.file) === button(fix.better) && site.pulls.some(({ branch, merged }) => branch === fix.branch && !merged);
+      },
+      solution: [`git add ${fix.file}`, `git commit -m "Change ${fix.thing}"`, 'git push'],
+      uses: ['add', 'commit', 'push'],
+      wanted: [fix.file],
+      note: `Change ${fix.thing}`,
+      stop: (repo) => (siteOf(repo)?.pulls.some(({ merged }) => merged) ? "It isn't ready to merge yet. Send your change first." : null),
+      reply: 'The pull request has your new commit already. No second one needed.',
+      lesson: 'A pull request follows its branch, so every new push updates it.',
+    };
+  },
+  'merge-pull': ({ turn }) => {
+    const fix = at(FIXES, turn);
+    return {
+      id: 'merge-pull',
+      from: 'priya',
+      message: at(["Looks good to me, and I don't say that often. Merge it, then update your computer.", 'I read every line, and there was only one. Merge it, then update your computer.', 'Approved! Merge it before Sam sees it, then update your computer.'], turn),
+      goal: 'Merge the pull request, then get the new `main`.',
+      start: [...asked(fix), { act: 'review', url: URL, number: 1, by: 'priya', text: 'Looks good to me!' }],
+      done: (repo) => repo.head === 'main' && sameOnline(repo, 'main') && (siteOf(repo)?.pulls.some(({ merged }) => merged !== null) ?? false),
+      solution: [{ act: 'merge-pull', url: URL, number: 1 }, 'git switch main', 'git pull'],
+      uses: ['merge-pull', 'switch', 'pull'],
+      teaches: 'merge-pull',
+      wanted: [],
+      guide: (next) => {
+        if (typeof next === 'object') return 'Now merge the pull request on GitHub.';
+        return next === 'git pull' ? "Now get what's new on GitHub." : 'GitHub has the fix in `main`, but your computer doesn\'t yet. Go to `main` first.';
+      },
+      reply: 'Merged, updated, done. I might even smile.',
+      lesson: 'Merging happens on GitHub, so run `git pull` on `main` afterwards.',
+    };
+  },
+  issue: ({ turn }) => {
+    const bug = at(BUGS, turn);
+    return {
+      id: 'issue',
+      from: 'sam',
+      message: bug.said,
+      goal: 'Report the bug as an issue on GitHub.',
+      start: SHARED,
+      done: (repo) => (siteOf(repo)?.issues.length ?? 0) > 0,
+      solution: [{ act: 'open-issue', url: URL, title: bug.title }],
+      uses: ['issue'],
+      teaches: 'issue',
+      wanted: [],
+      reply: "Now it's official. It might not even be my fault!",
+      lesson: 'An issue is a note about a bug or an idea that the whole team can see.',
+    };
+  },
+  launch: ({ turn }) => {
+    const { title, file, thing, wrong, right } = at(BUGS, turn);
+    return {
+      id: 'launch',
+      from: 'maya',
+      message: at(['We launch today, and issue #1 is still open! The fix is in your folder, and the rest is up to you.', "Launch day, and I'm on cup nine! The fix for issue #1 is in your folder, so bring it home.", 'The whole world is waiting, or at least my mother! The fix for issue #1 is in your folder.'], turn),
+      goal: 'Fix issue #1 with a pull request that says `Fixes #1`, then update `main`.',
+      start: [...OFFICE, { [file]: `<p>${wrong}</p>\n` }, 'git add .', `git commit -m "Add ${thing}"`, { act: 'new-repo', name: APP }, `git remote add origin ${URL}`, 'git push -u origin main', { act: 'open-issue', url: URL, title, by: 'you' }, { [file]: `<p>${right}</p>\n` }],
+      done: (repo) => {
+        const site = siteOf(repo);
+        return repo.head === 'main' && sameOnline(repo, 'main') && site !== undefined && site.issues.some(({ number, open }) => number === 1 && !open) && get(tip(site, 'main')?.files ?? {}, file) === `<p>${right}</p>\n`;
+      },
+      solution: ['git switch -c fix-1', `git add ${file}`, `git commit -m "Fix ${thing}"`, 'git push -u origin fix-1', { act: 'open-pull', url: URL, branch: 'fix-1', title: `Fix ${thing}`, body: 'Fixes #1' }, { act: 'merge-pull', url: URL, number: 2 }, 'git switch main', 'git pull'],
+      uses: ['branch', 'add', 'commit', 'push', 'open-pull', 'merge-pull', 'switch', 'pull'],
+      wanted: [file],
+      note: `Fix ${thing}`,
+      branch: 'fix-1',
+      stop: (repo) => {
+        const site = siteOf(repo);
+        return site?.pulls.some((pull) => !pull.merged && !closes(site, pull).includes(1)) ? 'Write `Fixes #1` in the description, so the issue closes by itself.' : null;
+      },
+      reply: "The fix is in, the issue closed itself, and we're ready to launch! I need to sit down.",
+      lesson: 'Issue, branch, pull request, merge, pull: this is how teams work on GitHub.',
+    };
+  },
+  'practice-connect': ({ turn }) => {
+    const name = at(['logo-files', 'logo-museum', 'leos-logos'], turn);
+    return {
+      id: 'practice-connect',
+      from: 'leo',
+      message: at(['My logo wants to be on GitHub too. Give it a repository, and connect this folder.', 'The logo has fans now, so it needs a repository of its own. Connect this folder to it, please.', 'I saved my logo eleven times on this computer and zero times online. Make a repository and connect it!'], turn),
+      goal: 'Create a repository on GitHub, and connect this folder to it.',
+      start: [{ 'logo-final.svg': '<svg />\n' }, 'git init', 'git add .', 'git commit -m "Add logo"'],
+      done: (repo) => siteOf(repo) !== undefined,
+      solution: [{ act: 'new-repo', name }, `git remote add origin ${urlOf(name)}`],
+      uses: ['new-repo', 'remote'],
+      wanted: [],
+      reply: 'Beautiful. I shall rename it tonight.',
+      lesson: 'You connect each folder once, and Git remembers the address.',
+    };
+  },
+  'practice-push': ({ page, thing, turn }) => ({
+    id: 'practice-push',
+    from: 'maya',
+    message: at([`The ${thing} is saved, but I can't see it on GitHub! Can you send it?`, `I told a customer that the ${thing} is on GitHub. Quick, make it true!`, `You saved the ${thing}, and I'm so proud! Now show it to GitHub.`], turn),
+    goal: 'Send your new commit to GitHub.',
+    start: [...SHARED, { [page === 'homepage.html' ? 'help.html' : page]: html(thing) }, 'git add .', `git commit -m "Add ${thing}"`],
+    done: (repo) => sameOnline(repo, 'main'),
+    solution: ['git push'],
+    uses: ['push'],
+    wanted: [],
+    reply: 'I see it! I pressed reload nine times.',
+    lesson: 'A commit stays on your computer until you push it.',
+  }),
+  'practice-pull': ({ feature: { file, thing }, turn }) => ({
+    id: 'practice-pull',
+    from: 'sam',
+    message: at([`I made ${thing} all by myself, and I pushed it to GitHub. Do you have it yet?`, `Guess who pushed ${thing} without breaking anything? Get it while it still works!`, `${capital(thing)} is on GitHub, and it only took me four tries. You need it on your computer.`], turn),
+    goal: "Get Sam's commit from GitHub.",
+    start: [...SHARED, { act: 'commit', url: URL, by: 'sam', message: `Add ${thing}`, files: { [file]: html(thing) } }],
+    done: (repo) => sameOnline(repo, 'main'),
+    solution: ['git pull'],
+    uses: ['pull'],
+    wanted: [],
+    reply: 'It works on your computer too? This is my best day.',
+    lesson: 'Run `git pull` before you start, so you have the newest version.',
+  }),
+  'practice-clone': ({ turn }) => {
+    const project = at(OTHER_PROJECTS, turn + 1);
+    return {
+      id: 'practice-clone',
+      from: 'maya',
+      message: at([`Our investor asked about \`${project[0]}\`, and I said you're an expert! Get a copy, quickly.`, `I forgot that we own \`${project[0]}\`. Can you copy it to your computer, so we can look?`, `Remember \`${project[0]}\`? Me neither, so get a copy and tell me what it is.`], turn),
+      goal: `Copy the project \`${project[0]}\` to your computer.`,
+      start: elsewhere(project, 'sam'),
+      done: (repo) => siteOf(repo) !== undefined && lastCommit(repo) !== undefined,
+      solution: [`git clone ${urlOf(project[0])}`],
+      uses: ['clone'],
+      wanted: [],
+      reply: "So that's what we made last year. It's not bad!",
+      lesson: 'A cloned folder is connected already, so it needs no `git remote add`.',
+    };
+  },
+  'practice-ask': ({ feature: { branch, file, thing }, turn }) => ({
+    id: 'practice-ask',
+    from: 'leo',
+    message: at([`${capital(thing)} is saved on your computer, and I want applause. Show it to the team!`, `The team should see ${thing} before I change my mind. Can you ask them to add it?`, `I believe the world needs ${thing}. Let's ask the team.`], turn),
+    goal: `Send \`${branch}\` to GitHub and open a pull request for it.`,
+    start: [...SHARED, `git switch -c ${branch}`, { [file]: html(thing) }, 'git add .', `git commit -m "Add ${thing}"`],
+    done: (repo) => siteOf(repo)?.pulls.some((pull) => pull.branch === branch) ?? false,
+    solution: [`git push -u origin ${branch}`, { act: 'open-pull', url: URL, branch, title: `Add ${thing}` }],
+    uses: ['push', 'open-pull'],
+    wanted: [],
+    reply: 'Now everyone can admire it, line by line.',
+    lesson: 'Push the branch first, because GitHub can only show what it has.',
+  }),
+  'practice-issue': ({ turn }) => {
+    const bug = at(BUGS, turn + 1);
+    return {
+      id: 'practice-issue',
+      from: 'sam',
+      message: bug.said,
+      goal: 'Report the bug as an issue on GitHub.',
+      start: SHARED,
+      done: (repo) => (siteOf(repo)?.issues.length ?? 0) > 0,
+      solution: [{ act: 'open-issue', url: URL, title: bug.title }],
+      uses: ['issue'],
+      wanted: [],
+      reply: 'Two bugs, two issues. I feel so organised.',
+      lesson: 'Give each bug an issue of its own, with a title that says what goes wrong.',
+    };
+  },
 };
 
 export const isTaskId = (id: unknown): id is TaskId => (TASK_IDS as readonly unknown[]).includes(id);
@@ -540,6 +893,8 @@ export interface Day {
   readonly about: string;
   readonly steps: readonly (TaskId | 'practice')[];
   readonly summary: string;
+  /** What to know before the first task. */
+  readonly intro?: string;
 }
 export const DAYS: readonly Day[] = [
   {
@@ -554,8 +909,15 @@ export const DAYS: readonly Day[] = [
     steps: ['branch', 'branch-save', 'practice', 'switch', 'merge', 'practice', 'conflict', 'practice', 'day-two-end'],
     summary: 'You can try things on a branch, bring them into `main` and settle a conflict.',
   },
+  {
+    name: 'Day 3',
+    about: 'Work with the team',
+    steps: ['new-repo', 'remote', 'practice', 'push', 'pull', 'practice', 'clone', 'push-branch', 'practice', 'open-pull', 'review', 'practice', 'merge-pull', 'issue', 'practice', 'launch'],
+    summary: 'You can put a project on GitHub, open a pull request and work with a team.',
+    intro: 'Git saves your work on your computer. GitHub is a website that keeps a copy online, so you can share it and work with others.',
+  },
 ];
-export const PRACTICE: readonly TaskId[] = ['practice-init', 'practice-status', 'practice-save', 'practice-diff', 'practice-log', 'practice-restore', 'practice-unstage', 'practice-branch', 'practice-merge'];
+export const PRACTICE: readonly TaskId[] = ['practice-init', 'practice-status', 'practice-save', 'practice-diff', 'practice-log', 'practice-restore', 'practice-unstage', 'practice-branch', 'practice-merge', 'practice-connect', 'practice-pull', 'practice-push', 'practice-clone', 'practice-ask', 'practice-issue'];
 
 /** Priya's first hint: which command helps, but not the whole line. */
 export const FIRST_HINT: Readonly<Record<Skill, string>> = {
@@ -571,4 +933,21 @@ export const FIRST_HINT: Readonly<Record<Skill, string>> = {
   switch: '`git switch` moves you to another branch. Put its name after it.',
   merge: '`git merge` brings another branch into the one you are on. Put its name after it.',
   conflict: 'Tap the line that should stay.',
+  'new-repo': 'This one happens on GitHub. Look for **New repository**.',
+  remote: '`git remote add origin` connects your folder to GitHub. Put the address after it.',
+  push: '`git push` sends commits to GitHub. The first time, a branch needs `-u origin` and its name too.',
+  pull: '`git pull` gets new commits from GitHub.',
+  clone: '`git clone` copies a project from GitHub. Put its address after it.',
+  'open-pull': 'This one happens on GitHub. Look for **Compare & pull request**.',
+  'merge-pull': 'This one happens on GitHub. Open the pull request, and look for **Merge pull request**.',
+  issue: 'This one happens on GitHub. Look under **Issues**.',
 };
+
+/** Every click of something that happens on the GitHub page. */
+export const clicksOf = (step: Act): string =>
+  ({
+    'new-repo': 'Open GitHub and tap **New repository**. Type a name, then tap **Create repository**.',
+    'open-pull': `Open GitHub and tap **Compare & pull request**. ${step.act === 'open-pull' && step.body ? `Write \`${step.body}\` in the description, then tap` : 'Check the title, then tap'} **Create pull request**.`,
+    'merge-pull': 'Open GitHub and tap **Pull requests**. Choose yours, then tap **Merge pull request** and **Confirm merge**.',
+    'open-issue': 'Open GitHub and tap **Issues**, then **New issue**. Type a title, then tap **Create**.',
+  })[step.act];

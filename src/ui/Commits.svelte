@@ -1,18 +1,20 @@
 <script lang="ts">
   import { cubicOut } from 'svelte/easing';
-  import { fade, scale } from 'svelte/transition';
+  import { fade } from 'svelte/transition';
   import { historyOf } from '../git/index';
-  import type { Commit, Repo } from '../git/index';
+  import type { Commit } from '../git/index';
 
   // Commits as dots, newest on top. Each branch keeps a column of its own, and `main` has the first one.
-  let { repo, time, narrow }: { repo: Repo; time: (ms: number) => number; narrow: boolean } = $props();
+  let { commits, branches, head = null, most = 5, sent = false, time, narrow }: { commits: readonly Commit[]; branches: Readonly<Record<string, string>>; /** The branch you are on. GitHub has none. */ head?: string | null; most?: number; /** New dots arrive from your computer. */ sent?: boolean; time: (ms: number) => number; narrow: boolean } = $props();
 
-  const SHOWN = 5;
+  /** On a phone there's room beside the message, as long as nobody is "here". */
+  const beside = $derived(narrow && head === null);
   const size = $derived(narrow ? { dot: 7, column: 17, row: 18, label: 15 } : { dot: 10, column: 26, row: 30, label: 20 });
-  const columns = $derived([...new Set(['main', ...repo.commits.map(({ branch }) => branch)])]);
+  const columns = $derived([...new Set(['main', ...commits.map(({ branch }) => branch)])]);
   const wide = $derived(size.column * columns.length + 4);
-  const tip = $derived(repo.branches[repo.head]);
-  const reach = $derived(historyOf(repo, tip));
+  const tip = $derived(head === null ? undefined : branches[head]);
+  const reach = $derived(historyOf({ commits }, tip));
+  const arrive = (_node: Element): { duration: number; delay: number; easing: typeof cubicOut; css: (t: number, u: number) => string } => ({ duration: time(sent ? 700 : 420), delay: time(sent ? 0 : 240), easing: cubicOut, css: (t, u) => (sent ? `opacity:${Math.min(1, t * 3)};transform:translate(${narrow ? 0 : -u * 240}px,${narrow ? -u * 60 : 0}px)` : `transform:scale(${t})`) });
 
   interface Row {
     readonly commit: Commit;
@@ -24,10 +26,10 @@
   }
   const rows = $derived.by((): readonly Row[] => {
     let top = 0;
-    return repo.commits.slice(-SHOWN).reverse().map((commit) => {
+    return commits.slice(-most).reverse().map((commit) => {
       const here = commit.id === tip;
-      const names = Object.keys(repo.branches).filter((name) => name !== repo.head && repo.branches[name] === commit.id);
-      const height = size.row + (here ? size.label : 0) + (names.length > 0 ? size.label : 0);
+      const names = Object.keys(branches).filter((name) => name !== head && branches[name] === commit.id);
+      const height = size.row + (here ? size.label : 0) + (names.length > 0 && !beside ? size.label : 0);
       const row: Row = { commit, names, here, x: size.dot + 2 + columns.indexOf(commit.branch) * size.column, y: top + size.dot + 2, height };
       top += height;
       return row;
@@ -50,15 +52,15 @@
   <svg width={wide} height={total} aria-hidden="true">
     {#each lines as line (line.key)}<path d={line.path} in:fade={{ duration: time(300), delay: time(200) }} />{/each}
     {#each rows as { commit, x, y, here } (commit.id)}
-      <g class="dot" style:transform="translate({x}px, {y}px)"><circle class={{ here, away: !reach.has(commit.id) }} r={size.dot} in:scale={{ duration: time(420), delay: time(240), start: 0, easing: cubicOut }} /></g>
+      <g class="dot" style:transform="translate({x}px, {y}px)"><circle class={{ here, away: head !== null && !reach.has(commit.id) }} r={size.dot} in:arrive /></g>
     {/each}
   </svg>
   <ol style:margin-left="{wide + 6}px">
     {#each rows as { commit, names, here, height } (commit.id)}
-      <li style:height="{height}px" in:fade={{ duration: time(300), delay: time(260) }}>
+      <li class={{ beside }} style:height="{height}px" in:fade={{ duration: time(300), delay: time(260) }}>
         <span class="message" title={commit.message}>{commit.message}</span>
-        {#if here}<span class="labels"><b class="branch on">{repo.head}</b> you are here</span>{/if}
-        {#if names.length > 0}<span class="labels">{#each names as name (name)}<b class="branch">{name}</b>{' '}{/each}</span>{/if}
+        {#if here}<span class="labels"><b class="branch on">{head}</b> you are here</span>{/if}
+        {#if names.length > 0}<span class={{ labels: !beside }}>{#each names as name (name)}<b class="branch">{name}</b>{' '}{/each}</span>{/if}
       </li>
     {/each}
   </ol>
@@ -78,7 +80,7 @@
   }
   path {
     fill: none;
-    stroke: var(--commits);
+    stroke: var(--bright, var(--commits));
     stroke-width: 3;
   }
   .dot {
@@ -86,12 +88,12 @@
   }
   circle {
     fill: var(--paper);
-    stroke: var(--commits);
+    stroke: var(--bright, var(--commits));
     stroke-width: 3;
     transition: fill 300ms;
   }
   .here {
-    fill: var(--commits);
+    fill: var(--bright, var(--commits));
   }
   /* Saved on another branch, so not in your folder right now. */
   .away {
@@ -110,6 +112,14 @@
     gap: 0 6px;
     min-width: 0;
   }
+  .beside {
+    flex-wrap: nowrap;
+  }
+  .beside span:not(.message) {
+    display: flex;
+    flex: none;
+    order: -1;
+  }
   .message {
     max-width: 100%;
     overflow: hidden;
@@ -121,7 +131,7 @@
   }
   .labels {
     flex-basis: 100%;
-    color: var(--commits);
+    color: var(--bright, var(--commits));
     font-size: 15px;
     line-height: 20px;
     white-space: nowrap;
@@ -129,15 +139,15 @@
   .branch {
     display: inline-block;
     padding: 0 6px;
-    border: 1px solid var(--commits);
+    border: 1px solid var(--bright, var(--commits));
     border-radius: 6px;
     background: var(--paper);
-    color: var(--commits);
+    color: var(--bright, var(--commits));
     font-size: 14px;
     line-height: 18px;
   }
   .branch.on {
-    background: var(--commits);
+    background: var(--bright, var(--commits));
     color: #fff;
   }
   @media (max-width: 700px) {

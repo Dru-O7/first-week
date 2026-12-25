@@ -1,9 +1,11 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { keep, newGame, nextStep, nextTask, save, startDay, type as typeIn } from '../../src/game';
+import { click, keep, newGame, nextStep, nextTask, save, startDay, type as typeIn } from '../../src/game';
 import type { Game } from '../../src/game';
+import { isAct } from '../../src/github/site';
+import type { Act } from '../../src/github/site';
 import { DAYS } from '../../src/tasks';
-import type { Step } from '../../src/tasks';
+import type { Keep } from '../../src/tasks';
 
 const box = (page: Page) => page.getByLabel('Git command');
 const next = (page: Page) => page.getByRole('button', { name: /^(Next task|Finish)$/ });
@@ -15,32 +17,78 @@ async function type(page: Page, line: string): Promise<void> {
 }
 
 /** The line to keep when two versions clash, as its button shows it. */
-const lineToKeep = (game: Game, step: Exclude<Step, string>) => game.repo.merging?.files[step.file]?.[step.keep]?.trim() ?? '';
+const lineToKeep = (game: Game, step: Keep) => game.repo.merging?.files[step.file]?.[step.keep]?.trim() ?? '';
 
 /** Nothing wider or taller than the screen, and nothing too small to tap. */
 async function fits(page: Page): Promise<void> {
   const size = page.viewportSize() ?? { width: 0, height: 0 };
-  await page.waitForFunction(() => document.getAnimations().length === 0);
+  // The glow around a button that comes next never ends.
+  await page.waitForFunction(() => document.getAnimations().every((one) => one.effect?.getTiming().iterations === Infinity));
   const [width, height, small] = await page.evaluate(() => [
     document.documentElement.scrollWidth,
     document.documentElement.scrollHeight,
-    [...document.querySelectorAll('button')].filter((button) => button.getBoundingClientRect().height < 43.5).map((button) => button.textContent),
+    [...document.querySelectorAll('button')].filter((button) => button.offsetParent !== null && button.getBoundingClientRect().height < 43.5).map((button) => button.textContent),
   ]);
   expect(width).toBeLessThanOrEqual(size.width);
   expect(height).toBeLessThanOrEqual(size.height + 1);
   expect(small).toEqual([]);
 }
 
+/** Takes the next step in a game that isn't on the screen. */
+function forward(game: Game): Game {
+  if (game.screen === 'solved') return nextTask(game);
+  const step = nextStep(game);
+  return typeof step === 'string' ? typeIn(game, step) : isAct(step) ? click(game, step) : keep(game, step);
+}
+/** The start of a day, with the days before it behind the player. Which practice tasks come depends on them. */
+function startOf(day: number): Game {
+  if (day === 0) return startDay(newGame());
+  let game = startOf(day - 1);
+  while (game.screen !== 'day-done') game = forward(game);
+  return startDay(game, day);
+}
+
 interface Hands {
   readonly run: (line: string) => Promise<void>;
-  readonly keep: (text: string) => Promise<void>;
+  /** Presses a button by its name. */
+  readonly press: (name: string | RegExp) => Promise<void>;
+  /** Fills in a field on the GitHub page. */
+  readonly fill: (label: string, text: string) => Promise<void>;
   readonly next: () => Promise<void>;
   readonly look?: () => Promise<void>;
 }
 
+/** Does something on the practice GitHub page, the way a player would. */
+async function onGitHub(hands: Hands, act: Act): Promise<void> {
+  const step = async (name: string | RegExp): Promise<void> => {
+    await hands.press(name);
+    await hands.look?.();
+  };
+  await step('Open GitHub');
+  if (act.act === 'new-repo') {
+    await step('New repository');
+    await hands.fill('Repository name', act.name);
+    await step('Create repository');
+  } else if (act.act === 'open-pull') {
+    await step('Compare & pull request');
+    if (act.body) await hands.fill('Add a description', act.body);
+    await step('Create pull request');
+  } else if (act.act === 'open-issue') {
+    await step(/^Issues/);
+    await step('New issue');
+    await hands.fill('Add a title', act.title);
+    await step('Create');
+  } else {
+    await step(/^Pull requests/);
+    await step(new RegExp(`#${act.number}$`));
+    await step('Merge pull request');
+    await step('Confirm merge');
+  }
+}
+
 /** Plays one day on the page. A copy of the game beside it knows what the next step is. */
 async function playDay(page: Page, day: number, hands: Hands): Promise<void> {
-  let game = startDay(newGame(), day);
+  let game = startOf(day);
   while (game.screen !== 'day-done') {
     await hands.look?.();
     if (game.screen === 'solved') {
@@ -50,9 +98,17 @@ async function playDay(page: Page, day: number, hands: Hands): Promise<void> {
       continue;
     }
     const step = nextStep(game);
-    if (typeof step === 'string') await hands.run(step);
-    else await hands.keep(lineToKeep(game, step));
-    game = typeof step === 'string' ? typeIn(game, step) : keep(game, step);
+    if (typeof step === 'string') {
+      await hands.run(step);
+      game = typeIn(game, step);
+    } else if (isAct(step)) {
+      await onGitHub(hands, step);
+      game = click(game, step);
+      if (game.screen === 'task') await hands.press('← Your computer');
+    } else {
+      await hands.press(new RegExp(`${lineToKeep(game, step)}$`));
+      game = keep(game, step);
+    }
   }
   await expect(page.getByRole('heading', { name: `Day ${day + 1} is done` })).toBeVisible();
   await hands.look?.();
@@ -60,17 +116,18 @@ async function playDay(page: Page, day: number, hands: Hands): Promise<void> {
 
 /** Opens the game at the start of a day. */
 async function open(page: Page, day: number): Promise<void> {
-  await page.addInitScript((text) => localStorage.getItem('first-week') ?? localStorage.setItem('first-week', text), save(day === 0 ? newGame() : startDay(newGame(), day)));
+  await page.addInitScript((text) => localStorage.getItem('first-week') ?? localStorage.setItem('first-week', text), save(day === 0 ? newGame() : startOf(day)));
   await page.goto('/');
   if (day === 0) await page.getByRole('button', { name: 'Start Day 1' }).click();
 }
 
 const keyboard = (page: Page): Hands => ({
   run: (line) => type(page, line),
-  keep: async (text) => {
-    await page.getByRole('button', { name: text }).focus();
+  press: async (name) => {
+    await page.getByRole('button', { name, exact: true }).focus();
     await page.keyboard.press('Enter');
   },
+  fill: (label, text) => page.getByLabel(label).fill(text),
   next: async () => {
     await expect(next(page)).toBeFocused();
     await page.keyboard.press('Enter');
@@ -80,13 +137,18 @@ const keyboard = (page: Page): Hands => ({
 
 const fingers = (page: Page): Hands => ({
   run: async (line) => {
-    const [, command = '', rest] = /^(git (?:switch -c|restore --staged|commit -m|\S+))(?: (.+))?$/.exec(line) ?? [];
-    for (const word of [command, ...(rest === undefined ? [] : [rest])]) await page.getByRole('group', { name: 'Words to tap' }).getByRole('button', { name: word, exact: true }).tap();
+    const [, command = '', flag, rest] = /^(git (?:switch -c|restore --staged|commit -m|remote add origin|\S+))(?: (-u origin))?(?: (.+))?$/.exec(line) ?? [];
+    for (const word of [command, flag, rest].filter((part) => part !== undefined)) await page.getByRole('group', { name: 'Words to tap' }).getByRole('button', { name: word, exact: true }).tap();
     await expect(box(page)).toHaveValue(line);
     await expect(box(page)).not.toBeFocused(); // the keyboard of the phone never has to open
     await page.getByRole('button', { name: 'Run', exact: true }).tap();
   },
-  keep: (text) => page.getByRole('button', { name: text }).tap(),
+  press: (name) => page.getByRole('button', { name, exact: true }).tap(),
+  // Every field has an idea to tap.
+  fill: async (label, text) => {
+    await page.getByRole('button', { name: text, exact: true }).tap();
+    await expect(page.getByLabel(label)).toHaveValue(text);
+  },
   next: () => next(page).tap(),
 });
 
@@ -178,6 +240,56 @@ test('a merge can wait: reload in the middle of a conflict, then pick the other 
   await type(page, 'git add slogan.txt');
   await type(page, 'git commit -m "Merge slogan"');
   await expect(page.getByText('You learned')).toBeVisible();
+});
+
+test('Day 3 opens with a word about GitHub, and tapping the address puts it behind the command', async ({ page }) => {
+  let game = startDay(newGame(), 1);
+  game = { ...game, screen: 'day-done' };
+  await page.addInitScript((text) => localStorage.getItem('first-week') ?? localStorage.setItem('first-week', text), save(game));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Start Day 3' }).click();
+  await expect(page.getByText('GitHub is a website that keeps a copy online')).toBeVisible();
+  await page.getByRole('button', { name: 'Start Day 3' }).click();
+  // Another name than the suggested one is fine too.
+  await page.getByRole('button', { name: 'Open GitHub' }).click();
+  await expect(page.getByText('Practice page, not the real GitHub')).toBeVisible();
+  await page.getByRole('button', { name: 'New repository' }).click();
+  await page.getByLabel('Repository name').fill('green things');
+  await page.getByLabel('Repository name').press('Enter');
+  await expect(page.getByText('You learned')).toBeVisible();
+  await expect(page.getByText('https://github.example/team/green-things.git')).toBeVisible();
+  await next(page).click();
+  // From the box, and with the address first.
+  await page.getByRole('button', { name: 'https://github.example/team/plant-app.git' }).click();
+  await page.getByRole('button', { name: 'git remote add origin' }).click();
+  await expect(box(page)).toHaveValue('git remote add origin https://github.example/team/plant-app.git');
+  await page.getByRole('button', { name: 'Clear' }).click();
+  // From the GitHub page, with the command half typed.
+  await box(page).fill('git remote add origin');
+  await page.getByRole('button', { name: 'Open GitHub' }).click();
+  await page.getByRole('button', { name: /plant-app\.git$/ }).click();
+  await expect(box(page)).toHaveValue('git remote add origin https://github.example/team/plant-app.git');
+  await box(page).press('Enter');
+  await expect(page.getByText('You learned')).toBeVisible();
+});
+
+test('launch: a pull request without the issue number is taken back, and the form keeps its title', async ({ page }) => {
+  let game = startDay(newGame(), 2);
+  while (game.task !== 'launch' || typeof nextStep(game) === 'string') game = forward(game);
+  await page.addInitScript((text) => localStorage.getItem('first-week') ?? localStorage.setItem('first-week', text), save(game));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open GitHub' }).click();
+  await page.getByRole('button', { name: 'Compare & pull request' }).click();
+  await page.getByLabel('Add a title').fill('My fix');
+  await page.getByRole('button', { name: 'Create pull request' }).click();
+  await expect(page.getByText('so the issue closes by itself.')).toBeVisible();
+  await expect(page.getByLabel('Add a title')).toHaveValue('My fix');
+  await cups(page, 5);
+  await page.getByRole('button', { name: 'Fixes #1', exact: true }).click();
+  await page.getByRole('button', { name: 'Create pull request' }).click();
+  await page.getByRole('button', { name: 'Merge pull request' }).click();
+  await page.getByRole('button', { name: 'Confirm merge' }).click();
+  await expect(page.getByText('Issue #1 is closed.')).toBeVisible();
 });
 
 test('typed text is never treated as HTML', async ({ page }) => {

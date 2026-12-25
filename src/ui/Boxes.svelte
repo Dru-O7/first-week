@@ -4,11 +4,12 @@
   import { crossfade, fade } from 'svelte/transition';
   import { folderChanges, savedFiles, stagedChanges } from '../git/index';
   import type { Change, Repo } from '../git/index';
+  import { siteAt } from '../github/site';
   import type { Keep } from '../tasks';
   import Clash from './Clash.svelte';
   import Commits from './Commits.svelte';
 
-  let { repo, looked, beat, onkeep }: { repo: Repo; looked: boolean; beat: number; onkeep: (choice: Keep) => void } = $props();
+  let { repo, looked, beat, github, beckon, onkeep, onopen, onpaste }: { repo: Repo; looked: boolean; beat: number; /** From Day 3 on. */ github: boolean; beckon: boolean; onkeep: (choice: Keep) => void; onopen: () => void; onpaste: (text: string) => void } = $props();
 
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   const phone = matchMedia('(max-width: 700px)');
@@ -41,6 +42,7 @@
   const quiet = $derived(repo.started ? Object.keys(repo.folder).filter((name) => !loose.some((change) => change.name === name) && !clashed.includes(name)) : []);
   /** A file that isn't on this branch lifts out of the folder, so it can be seen to go. */
   const leave = (_node: Element): { duration: number; css: (t: number, u: number) => string } => ({ duration: time(800), css: (t, u) => `opacity:${Math.min(1, t * 2)};transform:translateY(${-u * 14}px);color:var(--folder);font-weight:700` });
+  const [url, site] = $derived(siteAt(repo.online, repo.origin) ?? Object.entries(repo.online)[0] ?? []);
   const count = $derived(Object.keys(savedFiles(repo)).length);
 </script>
 
@@ -48,7 +50,7 @@
   <span class="sheet" aria-hidden="true"></span><span class="file">{change.name}</span>{#if tag}<span class="tag">{tag}</span>{/if}
 {/snippet}
 
-<div class="boxes">
+<div class={['boxes', { four: github }]}>
   <section class="folder" aria-labelledby="box-folder">
     <h2 id="box-folder">Your folder</h2>
     <div class="inside">
@@ -65,7 +67,7 @@
         {#each quiet as name (name)}<span class="saved" in:fade={{ duration: time(500) }} out:leave>{name}</span>{/each}
       </p>
     </div>
-    <p class={['watch', { on: repo.started }]}><span class="long">{'Git is '}</span>{repo.started ? 'watching' : 'not watching'}</p>
+    <p class={['watch', { on: repo.started }]}><span class="long">{'Git is '}</span>{repo.started ? 'watching' : narrow ? 'no Git yet' : 'not watching'}</p>
   </section>
   <span class="arrow" aria-hidden="true"></span>
   <section class={['staged', { off: !repo.started }]} aria-labelledby="box-staged">
@@ -86,15 +88,25 @@
       {#if repo.commits.length === 0}
         <p class="empty">Your saves</p>
       {:else}
-        <Commits {repo} {time} {narrow} />
+        <Commits commits={repo.commits} branches={repo.branches} head={repo.head} most={narrow && github ? 4 : 5} {time} {narrow} />
         <span class="hidden">{count} files saved</span>
       {/if}
     </div>
   </section>
   <span class="arrow" aria-hidden="true"></span>
-  <section class="github off" aria-labelledby="box-github">
+  <section class={['github', { off: !github, beckon }]} aria-labelledby="box-github">
     <h2 id="box-github">GitHub</h2>
-    <div class="inside"><p class="empty">Opens on Day 3</p></div>
+    <div class="inside">
+      {#if !github}
+        <p class="empty">Opens on Day 3</p>
+      {:else if site === undefined}
+        <p class="empty">No repository yet</p>
+      {:else}
+        {#if site.commits.length === 0}<p class="empty"><b>{site.name}</b> is empty</p>{:else}<Commits commits={site.commits} branches={site.branches} most={narrow ? 3 : 5} sent {time} {narrow} />{/if}
+        {#if repo.origin === null && url !== undefined}<button type="button" class="address" title="Put this address in the command box" onclick={() => onpaste(url)}>{url}</button>{/if}
+      {/if}
+    </div>
+    {#if github}<button type="button" class="open" aria-label="Open GitHub" onclick={onopen}><span class="long">Open</span><span class="tiny">GitHub</span></button>{/if}
   </section>
 </div>
 
@@ -105,6 +117,9 @@
     gap: 6px;
     align-items: stretch;
     min-height: 236px;
+  }
+  .four {
+    grid-template-columns: 1.15fr auto 0.9fr auto 1.1fr auto 1.1fr;
   }
   section {
     --bright: var(--folder);
@@ -129,6 +144,47 @@
   .github {
     --bright: var(--github);
     --pale: var(--github-pale);
+  }
+  .tiny {
+    display: none;
+  }
+  .github:not(.off) {
+    position: relative;
+  }
+  .github:not(.off) .inside {
+    padding-top: 28px;
+  }
+  .open {
+    position: absolute;
+    top: 7px;
+    right: 8px;
+    border-color: var(--github);
+    color: var(--github);
+    font-weight: 700;
+  }
+  .beckon .open {
+    background: var(--github);
+    color: #fff;
+    animation: beckon 1.4s ease-in-out infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .beckon .open {
+      box-shadow: 0 0 0 5px #7046c940;
+    }
+  }
+  @keyframes beckon {
+    50% {
+      box-shadow: 0 0 0 7px #7046c940;
+    }
+  }
+  .address {
+    padding: 4px 8px;
+    border-color: var(--github);
+    font-family: var(--mono);
+    font-size: 14px;
+    line-height: 1.25;
+    text-align: left;
+    overflow-wrap: anywhere;
   }
   .off {
     border-color: #b9b2a5;
@@ -335,9 +391,34 @@
       height: 8px;
       margin-right: 4px;
     }
-    .github {
+    .four {
+      grid-template-columns: 1fr;
+    }
+    .github.off {
       min-height: 24px;
       padding-block: 0;
+    }
+    .tiny {
+      display: inline;
+    }
+    .github:not(.off) {
+      padding-block: 3px;
+    }
+    .github:not(.off) h2 {
+      display: none;
+    }
+    .github:not(.off) .inside {
+      padding: 0;
+    }
+    .open {
+      position: static;
+      grid-column: 1;
+      grid-row: 1 / span 2;
+      padding: 0 6px;
+      font-size: 15px;
+    }
+    .address {
+      font-size: 12.5px;
     }
   }
 </style>

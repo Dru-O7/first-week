@@ -1,7 +1,10 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { dayOf, hint, isLastDay, keep, load, newGame, nextStep, nextTask, offered, restartDay, save, startDay, taskOf, type as typeLine } from '../game';
+  import { click, dayOf, hint, isLastDay, keep, load, newGame, nextStep, nextTask, offered, openDay, restartDay, save, startDay, taskOf, type as typeLine } from '../game';
   import type { Game } from '../game';
+  import { isAct } from '../github/site';
+  import type { Act } from '../github/site';
+  import { clicksOf } from '../tasks';
   import Boxes from './Boxes.svelte';
   import Chat from './Chat.svelte';
   import CommandBar from './CommandBar.svelte';
@@ -9,6 +12,7 @@
   import Face from './Face.svelte';
   import Output from './Output.svelte';
   import Rich from './Rich.svelte';
+  import Page from './page/Page.svelte';
 
   const KEY = 'first-week';
   const read = (): string | null => {
@@ -25,6 +29,15 @@
   const day = $derived(dayOf(game));
   const task = $derived(taskOf(game));
   const solved = $derived(game.screen === 'solved');
+  /** The GitHub page opens on Day 3, in place of the boxes. */
+  const github = $derived(game.day >= 2);
+  let onPage = $state(false);
+  const nextClick = $derived.by((): Act | null => {
+    const next = solved ? null : nextStep(game);
+    return next !== null && typeof next === 'object' && isAct(next) ? next : null;
+  });
+  /** Its buttons light up while they're new, and after the second hint. */
+  const lead = $derived(task.teaches !== undefined || game.hints === 2 ? nextClick : null);
   /** While a command is new, it's always on the screen. */
   const copy = $derived.by(() => {
     if (!task.teaches || solved) return null;
@@ -33,12 +46,25 @@
   });
 
   function change(next: Game): void {
+    if (next.step !== game.step || next.day !== game.day || !['task', 'solved'].includes(next.screen)) onPage = false;
     game = next;
     try {
       localStorage.setItem(KEY, save(next));
     } catch {
       // not saved, see above
     }
+  }
+
+  function act(step: Act): boolean {
+    const before = game.repo;
+    change(click(game, step));
+    return game.repo !== before;
+  }
+  /** Goes back to the computer with something for the command box. */
+  async function toCommand(use: (bar: CommandBar) => void): Promise<void> {
+    onPage = false;
+    await tick();
+    if (bar) use(bar);
   }
 
   // The big button gets the focus, so Enter goes on. A short wait keeps one long key press from skipping the reply.
@@ -50,7 +76,7 @@
 </script>
 
 {#if game.screen === 'task' || solved}
-  <main class="desk">
+  <main class={['desk', { 'on-page': onPage }]}>
     <header>
       <h1>{day.name}<span class="about">: {day.about}</span></h1>
       <div class="steps" role="img" aria-label="Task {game.step + 1} of {day.steps.length}">
@@ -58,14 +84,18 @@
       </div>
       <Cups left={game.patience} />
     </header>
-    <Chat from={task.from} mood={solved ? 'happy' : 'calm'} text={solved ? task.reply : task.message} bubble={solved ? null : game.said} goal={task.goal} lesson={solved ? task.lesson : null} onfix={(line) => bar?.fill(line)} />
-    <Boxes repo={game.repo} looked={game.shown?.command === 'status'} beat={game.beat} onkeep={(choice) => change(keep(game, choice))} />
-    <Output shown={game.shown} {copy} {solved} onhint={() => change(hint(game))} />
+    <Chat from={task.from} mood={solved ? 'happy' : 'calm'} text={solved ? task.reply : task.message} bubble={solved ? null : game.said} goal={task.goal} lesson={solved ? task.lesson : null} onfix={(line) => void toCommand((to) => to.fill(line))} />
+    {#if onPage}
+      <Page repo={game.repo} ideas={task.solution} {lead} {solved} onact={act} onclose={() => (onPage = false)} onhint={() => change(hint(game))} onpaste={(text) => void toCommand((to) => to.paste(text))} />
+    {:else}
+      <Boxes repo={game.repo} looked={game.shown?.command === 'status'} beat={game.beat} {github} beckon={lead !== null} onkeep={(choice) => change(keep(game, choice))} onopen={() => (onPage = true)} onpaste={(text) => bar?.paste(text)} />
+      <Output shown={game.shown} {copy} clicks={lead && task.teaches ? clicksOf(lead).split('. ')[0] + '.' : null} {github} {solved} onhint={() => change(hint(game))} />
+    {/if}
     {#if solved}
       <div class="next"><button type="button" class="main" bind:this={go} onclick={() => change(nextTask(game))}>{game.step + 1 < day.steps.length ? 'Next task' : 'Finish'}</button></div>
     {:else}
       {#key `${game.day}-${game.turn}-${game.step}`}
-        <CommandBar bind:this={bar} repo={game.repo} commands={offered(game)} note={task.note ?? 'Save my work'} branch={task.branch ?? null} {copy} onrun={(line) => change(typeLine(game, line))} />
+        <div hidden={onPage}><CommandBar bind:this={bar} repo={game.repo} commands={offered(game)} note={task.note ?? 'Save my work'} branch={task.branch ?? null} {copy} onrun={(line) => change(typeLine(game, line))} /></div>
       {/key}
     {/if}
   </main>
@@ -76,6 +106,11 @@
       <h1>First Week</h1>
       <p>You're the new hire at a tiny startup. Our app reminds people to water their plants.</p>
       <button type="button" class="main" bind:this={go} onclick={() => change(startDay(game))}>Start Day 1</button>
+    {:else if game.screen === 'day-intro'}
+      <Face who="priya" mood="happy" size={110} />
+      <h1>{day.name}: {day.about}</h1>
+      <p>{day.intro}</p>
+      <button type="button" class="main" bind:this={go} onclick={() => change({ ...game, screen: 'task' })}>Start {day.name}</button>
     {:else if game.screen === 'sent-home'}
       <Face who="maya" mood="worried" size={110} />
       <h1>Out of coffee</h1>
@@ -89,7 +124,7 @@
         <button type="button" class="main" bind:this={go} onclick={() => change(restartDay(game))}>Play {day.name} again</button>
         <button type="button" onclick={() => change({ ...restartDay(game, 0), skills: newGame().skills })}>Start over from Day 1</button>
       {:else}
-        <button type="button" class="main" bind:this={go} onclick={() => change(startDay(game, game.day + 1))}>Start Day {game.day + 2}</button>
+        <button type="button" class="main" bind:this={go} onclick={() => change(openDay(game, game.day + 1))}>Start Day {game.day + 2}</button>
       {/if}
     {/if}
   </main>
@@ -104,6 +139,10 @@
     max-width: 1160px;
     margin: 0 auto;
     padding: 14px 24px 20px;
+  }
+  .on-page {
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    height: 100dvh;
   }
   header {
     display: flex;

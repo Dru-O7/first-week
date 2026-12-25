@@ -45,18 +45,16 @@ export function stat(before: Files, after: Files): readonly string[] {
   return [...rows.map(({ name, plus, minus }) => ` ${name.padEnd(wide)} | ${String(plus + minus).padStart(deep)} ${'+'.repeat(plus)}${'-'.repeat(minus)}`), total(before, after), ...modes(before, after)];
 }
 
+/** How many commits there are, here and on GitHub. Each new one is later than all of them. */
+export const clock = (repo: Repo): number => new Set([repo, ...Object.values(repo.online)].flatMap(({ commits }) => commits.map(({ id }) => id))).size;
+
+export const commitOf = (parts: Omit<Commit, 'id' | 'date'>, number: number): Commit => ({ id: idFor(JSON.stringify([parts.parents, parts.message, parts.files, number])), date: dateOf(number), ...parts });
+
 /** Makes a commit of what's staged and moves the branch to it. */
 export function save(repo: Repo, message: string, extraParent?: string): { repo: Repo; output: readonly string[] } {
   const parent = lastCommit(repo);
   const parents = [...(parent ? [parent.id] : []), ...(extraParent === undefined ? [] : [extraParent])];
-  const commit: Commit = {
-    id: idFor(JSON.stringify([parents, message, repo.staged, repo.commits.length])),
-    parents,
-    message,
-    files: repo.staged,
-    date: dateOf(repo.commits.length),
-    branch: repo.head,
-  };
+  const commit = commitOf({ parents, message, files: repo.staged, branch: repo.head }, clock(repo));
   const title = `[${repo.head}${parent ? '' : ' (root-commit)'} ${commit.id.slice(0, 7)}] ${message}`;
   const before = savedFiles(repo);
   return {
