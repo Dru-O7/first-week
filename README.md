@@ -1,0 +1,46 @@
+# Detached HEAD
+
+A browser roguelike you play with real Git commands. Files are attacks, commits land them, and enemies use Git too. It's made for people who have never used Git.
+
+Everything runs in the browser. There is no server, no account and no tracking.
+
+## Run it
+
+You need Node 22.12 or newer (24 is recommended).
+
+```sh
+npm install
+npm run dev
+```
+
+## Checks
+
+| Command | What it does |
+|---|---|
+| `npm run check` | Types, for TypeScript and Svelte |
+| `npm test` | Engine, rules and content tests. Needs `git` on your path |
+| `npm run build` | Lints, including the layer rules, then builds into `dist/` |
+| `npm run size` | Fails if the build is over its size budget |
+| `npm run test:e2e` | Plays the built game in Chromium |
+| `npm run verify` | All of the above, in order |
+
+The browser tests need Chromium once: `npx playwright install chromium`.
+
+## How the code is laid out
+
+| Folder | Job | May import |
+|---|---|---|
+| `src/engine` | A small Git simulator, tested against real Git | nothing |
+| `src/game` | Fight rules and the run | `engine` |
+| `src/content` | Enemies, files, Duck rules and text | types from `game` |
+| `src/app` | Use cases, saves and what the screen shows | `game`, `content` |
+| `src/adapters` | Browser storage, clipboard, locks | `app` |
+| `src/ui` | Svelte components | `app` |
+
+A wrong import fails `npm run build`.
+
+## Hosting
+
+`dist/` is a folder of static files. The host must send the headers in `public/_headers`. Netlify and Cloudflare Pages read that file as it is.
+
+The full design is in [prd.md](prd.md). Choices it left open are in [DECISIONS.md](DECISIONS.md).
