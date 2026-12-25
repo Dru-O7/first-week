@@ -51,6 +51,12 @@ export default tseslint.config(
     },
   },
   {
+    // fast-check 5 returns a promise from every assert. Without `await`, a failing property would pass.
+    files: ['tests/**/*.ts'],
+    languageOptions: { parserOptions: { projectService: true } },
+    rules: { '@typescript-eslint/no-floating-promises': 'error' },
+  },
+  {
     files: ['src/{engine,game,content}/**/*.ts'],
     rules: {
       'no-restricted-globals': ['error', 'window', 'document', 'localStorage', 'sessionStorage', 'navigator', 'Date', 'performance', 'crypto', 'fetch'],
