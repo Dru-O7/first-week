@@ -1,0 +1,307 @@
+import { describe, expect, test } from 'vitest';
+import { emptyFolder, run, write } from '../../src/git/index';
+import { isAct, siteAt, urlOf } from '../../src/github/site';
+import { PATIENCE, click, hint, keep, known, load, newGame, nextStep, nextTask, offered, openDay, restartDay, save, startDay, taskOf, type } from '../../src/game';
+import type { Game } from '../../src/game';
+import { DAYS, PRACTICE, SKILLS, isTyped, namesFor, taskFor } from '../../src/tasks';
+import type { Step, TaskId } from '../../src/tasks';
+
+const NEW: readonly TaskId[] = DAYS.flatMap(({ steps }) => steps.filter((step) => step !== 'practice'));
+const ALL: readonly TaskId[] = [...NEW, ...PRACTICE];
+const each = ALL.flatMap((id) => [0, 1, 2, 3, 4, 5].map((turn) => [id, turn] as const));
+
+const play = (game: Game, step: Step): Game => (typeof step === 'string' ? type(game, step) : isAct(step) ? click(game, step) : keep(game, step));
+const next = (game: Game): Game => play(game, nextStep(game));
+const dayWith = (id: TaskId): number => (['practice-branch', 'practice-merge'].includes(id) ? 1 : ['practice-connect', 'practice-push', 'practice-pull', 'practice-clone', 'practice-ask', 'practice-issue'].includes(id) ? 2 : Math.max(0, DAYS.findIndex(({ steps }) => (steps as readonly string[]).includes(id))));
+
+/** Each day the way a player reaches it: with the days before it behind them. */
+const STARTS = ((): readonly Game[] => {
+  const starts = [startDay(newGame())];
+  for (let day = 1; day < DAYS.length; day += 1) {
+    let game = starts[day - 1] as Game;
+    while (game.screen !== 'day-done') game = game.screen === 'solved' ? nextTask(game) : next(game);
+    starts.push(startDay(game, day));
+  }
+  return starts;
+})();
+
+/** Solves tasks the shortest way until this one starts. */
+function reach(id: TaskId, from?: Game): Game {
+  let now = from ?? (STARTS[dayWith(id)] as Game);
+  while (now.task !== id || now.screen !== 'task') {
+    if (now.screen === 'day-done') throw new Error(`${id} never came`);
+    now = now.screen === 'solved' ? nextTask(now) : next(now);
+  }
+  return now;
+}
+
+describe('every task', () => {
+  test.each(each)('%s, turn %i: short texts, nothing left blank', (id, turn) => {
+    const { message, goal, reply, lesson } = taskFor(id, namesFor(turn, 2));
+    for (const text of [message, goal, reply, lesson]) {
+      expect(text).not.toMatch(/undefined|\{|\}/);
+      expect(text.match(/[.!?](\s|$)/g)?.length ?? 0, text).toBeLessThanOrEqual(2);
+    }
+    expect(lesson.match(/[.!?](\s|$)/g), lesson).toHaveLength(1);
+  });
+});
+
+describe('patience', () => {
+  test.each(DAYS.map(({ name }, i) => [name, i] as const))('no step of a written solution costs any: %s', (_name, day) => {
+    for (let turn = 0; turn < 6; turn += 1) {
+      let game = startDay({ ...newGame(), turn }, day);
+      while (game.screen !== 'day-done') {
+        for (const step of taskOf(game).solution) game = play(game, step);
+        expect(game, taskOf(game).id).toMatchObject({ screen: 'solved', patience: PATIENCE });
+        game = nextTask(game);
+      }
+    }
+  });
+  test('nor does staging everything and taking the extra file back out', () => {
+    let game = reach('choose');
+    for (const line of ['git add .', 'git restore --staged lunch-order.txt', 'git commit -m "Homepage"']) game = type(game, line);
+    expect(game).toMatchObject({ screen: 'solved', patience: PATIENCE });
+  });
+  test('typos, refused commands, looking and hints are free', () => {
+    let game = reach('choose');
+    for (const line of ['git comit', 'hello', 'git push', 'git pull', 'git commit -m "x"', 'git add nope', 'git status', 'git log', 'git diff']) game = type(game, line);
+    expect(hint(hint(game)).patience).toBe(PATIENCE);
+  });
+  test('a command that does not help costs one, and says why', () => {
+    const game = type(reach('choose'), 'git add lunch-order.txt');
+    expect(game).toMatchObject({ screen: 'task', patience: PATIENCE - 1, said: { text: "Now `lunch-order.txt` is staged, and we don't want that in this save. It cost Maya one coffee." } });
+    expect(hint(hint(game)).said?.fix).toBe('git add homepage.html');
+  });
+  test('saving the wrong file puts the task back to its start', () => {
+    let game = reach('choose');
+    const { repo } = game;
+    game = type(type(game, 'git add .'), 'git commit -m "All of it"');
+    expect(game).toMatchObject({ screen: 'task', patience: PATIENCE - 1, repo });
+  });
+  test('nothing costs any while a command is being shown', () => {
+    const game = type(type(reach('commit'), 'git add lunch-order.txt'), 'git init');
+    expect(game).toMatchObject({ screen: 'task', patience: PATIENCE });
+  });
+  test('when it runs out the day starts again, with other files', () => {
+    let game = reach('choose');
+    for (let i = 0; i < PATIENCE; i += 1) game = type(game, 'git init');
+    expect(game).toMatchObject({ screen: 'sent-home', patience: 0 });
+    const again = restartDay(game);
+    expect(again).toMatchObject({ screen: 'task', task: 'init', patience: PATIENCE });
+    expect(Object.keys(again.repo.folder)).not.toEqual(Object.keys(startDay(newGame()).repo.folder));
+  });
+});
+
+describe('practice', () => {
+  test('brings back every command that was only shown once', () => {
+    const order: string[] = [];
+    let game = startDay(newGame());
+    for (let day = 0; day < DAYS.length; day += 1) {
+      while (game.screen !== 'day-done') {
+        if (PRACTICE.includes(game.task)) order.push(game.task);
+        game = game.screen === 'solved' ? nextTask(game) : next(game);
+      }
+      game = startDay(game, Math.min(day + 1, DAYS.length - 1));
+    }
+    for (const skill of SKILLS) expect(game.skills[skill]?.alone ?? 0, skill).toBeGreaterThan(skill === 'conflict' ? -1 : 0);
+    expect([...new Set(order)]).toEqual(['practice-init', 'practice-save', 'practice-status', 'practice-diff', 'practice-log', 'practice-branch', 'practice-merge', 'practice-unstage', 'practice-connect', 'practice-pull', 'practice-clone', 'practice-ask', 'practice-issue']);
+  });
+  const second = (game: Game): TaskId => nextTask(next(game)).task;
+  test('starts with the oldest command, then the ones never used alone', () => {
+    expect(reach('practice-init').step).toBe(2);
+    expect(reach('practice-save').step).toBe(5);
+  });
+  test('a command that needed the answer comes back sooner', () => {
+    let game = reach('practice-init');
+    game = type(hint(hint(game)), 'git init');
+    expect(game.skills.init?.shaky).toBe(1);
+    game = reach('commit', nextTask(game));
+    expect(second(game)).toBe('practice-init');
+  });
+});
+
+describe('hints', () => {
+  test('first name the command, then give the whole line', () => {
+    const game = reach('choose');
+    expect(hint(game).said?.text).toContain('`git add`');
+    expect(hint(game).said?.fix).toBeUndefined();
+    expect(hint(hint(game)).said?.fix).toBe('git add homepage.html');
+  });
+  test('say which line to keep', () => {
+    const game = type(reach('conflict'), 'git merge new-slogan');
+    expect(hint(hint(game)).said?.text).toBe('Tap "Drink more, leaf more".');
+  });
+  test('the words to tap always hold the one that is needed', () => {
+    for (const { name } of DAYS) {
+      let game = startDay(newGame(), DAYS.findIndex((day) => day.name === name));
+      while (game.screen !== 'day-done') {
+        const words = offered(game);
+        for (const skill of taskOf(game).uses) if (isTyped(skill)) expect(words, taskOf(game).id).toContain(skill);
+        expect(words.length).toBeLessThanOrEqual(Math.max(5, taskOf(game).uses.filter(isTyped).length));
+        for (const word of words) expect(known(game)).toContain(word);
+        game = game.screen === 'solved' ? nextTask(game) : next(game);
+      }
+    }
+  });
+  test('lead to the goal from wherever the player has wandered', () => {
+    const early = ['git init', 'git add .', 'git add lunch-order.txt', 'git add homepage.html', 'git restore --staged .', 'git restore --staged lunch-order.txt', 'git restore .', 'git commit -m "x"', 'git status'];
+    const late = [...early.slice(1), 'git add slogan.txt', 'git switch main', 'git switch new-slogan', 'git switch pricing', 'git switch -c pricing', 'git switch -c extra', 'git merge new-slogan', 'git merge pricing', 'git merge main', 'git merge --abort'];
+    const third = [...early.slice(1), 'git switch main', 'git switch -c fix-1', 'git switch fix-1', 'git push', 'git push -u origin main', 'git push -u origin fix-1', 'git push -u origin fix-signup', 'git push origin main', 'git pull', 'git add .', 'git merge fix-1', 'git merge fix-signup', 'git merge main', 'git merge night-alarm', `git remote add origin ${urlOf('plant-app')}`];
+    const places: readonly (readonly [TaskId, readonly string[]])[] = [...(['push', 'pull', 'push-branch', 'review', 'merge-pull', 'launch', 'practice-connect', 'practice-ask'] as const).map((id) => [id, third] as const), ['choose', early], ['practice-save', early], ['unstage', early], ['day-one-end', early], ['merge', late], ['conflict', late], ['day-two-end', late], ['practice-merge', late]];
+    let random = 7;
+    const roll = (sides: number): number => (random = (random * 48271) % 2147483647) % sides;
+    const slow: string[] = [];
+    for (const [id, lines] of places) {
+      const start = reach(id);
+      for (let round = 0; round < 15; round += 1) {
+        let game = start;
+        for (let i = 0; i < 4 && game.screen === 'task'; i += 1) {
+          const file = Object.keys(game.repo.merging?.files ?? {})[0];
+          const [from, line] = [performance.now(), lines[roll(lines.length)] ?? ''];
+          game = file !== undefined && roll(3) === 0 ? keep(game, { file, keep: roll(2) === 0 ? 'ours' : 'theirs' }) : type(game, line);
+          if (performance.now() - from > 400) slow.push(`${id}: ${line} took ${Math.round(performance.now() - from)} ms`);
+        }
+        const left = game.patience;
+        for (let i = 0; i < 8 && game.screen === 'task'; i += 1) game = next(game);
+        expect(game, id).toMatchObject({ screen: 'solved', patience: left });
+      }
+    }
+    expect(slow).toEqual([]);
+  });
+});
+
+describe('a conflict', () => {
+  test('is explained step by step the first time, and costs nothing', () => {
+    let game = type(reach('conflict'), 'git merge new-slogan');
+    expect(game.said?.text).toContain('Tap the line Maya picked.');
+    game = keep(game, { file: 'slogan.txt', keep: 'ours' });
+    expect(game.said?.text).toContain('Tap the line Maya picked.');
+    game = keep(game, { file: 'slogan.txt', keep: 'theirs' });
+    expect(game.said?.fix).toBeUndefined();
+    expect(hint(hint(game)).said).toMatchObject({ fix: 'git add slogan.txt' });
+    game = type(game, 'git add slogan.txt');
+    expect(hint(hint(game)).said).toMatchObject({ fix: 'git commit -m "Merge slogan"' });
+    expect(type(game, 'git commit -m "Merged"')).toMatchObject({ screen: 'solved', patience: PATIENCE });
+  });
+  test('saved with the wrong line starts over', () => {
+    let game = type(reach('conflict'), 'git merge new-slogan');
+    game = type(keep(game, { file: 'slogan.txt', keep: 'ours' }), 'git add slogan.txt');
+    game = type(game, 'git commit -m "Oops"');
+    expect(game).toMatchObject({ screen: 'task', patience: PATIENCE, repo: { merging: null }, said: { text: 'That saved the wrong line. I put the files back, so try again.' } });
+  });
+});
+
+describe('Day 2', () => {
+  test('saving straight on main instead of the new branch does not count', () => {
+    const game = type(type(reach('day-two-end'), 'git add pricing.html'), 'git commit -m "Add pricing page"');
+    expect(game).toMatchObject({ screen: 'task', patience: PATIENCE - 1, said: { text: 'That saved it on `main`, the wrong branch. I put the files back, and it cost one coffee.' } });
+  });
+  test('losing patience starts Day 2 again, not Day 1', () => {
+    let game = reach('day-two-end');
+    for (let i = 0; i < PATIENCE; i += 1) game = type(game, 'git init');
+    expect(restartDay(game)).toMatchObject({ day: 1, task: 'branch', screen: 'task', patience: PATIENCE });
+  });
+});
+
+describe('Day 3', () => {
+  const APP = urlOf('plant-app');
+  const site = (game: Game) => siteAt(game.repo.online, APP)?.[1];
+  test('opens with a word about GitHub, but only the first time', () => {
+    const game = openDay(STARTS[1] as Game, 2);
+    expect(game).toMatchObject({ screen: 'day-intro', day: 2, task: 'new-repo' });
+    expect(load(save(game)).screen).toBe('day-intro');
+    expect(startDay(game).screen).toBe('task');
+    expect(openDay(game, 1).screen).toBe('task');
+  });
+  test('any name will do for a repository, and spaces turn into dashes', () => {
+    const game = click(reach('new-repo'), { act: 'new-repo', name: ' My plant app! ' });
+    expect(game.screen).toBe('solved');
+    expect(Object.keys(game.repo.online)).toEqual([urlOf('My-plant-app')]);
+  });
+  test('a wrong address is not a connection', () => {
+    expect(type(reach('remote'), 'git remote add origin https://github.example/team/nope.git')).toMatchObject({ screen: 'task', patience: PATIENCE, repo: { origin: null }, said: { text: 'GitHub has no repository at that address. I put the files back, so try again.' } });
+  });
+  test('the address also works without its ending, and other ways to push count too', () => {
+    expect(type(reach('remote'), 'git remote add origin https://github.example/team/plant-app').screen).toBe('solved');
+    for (const line of ['git push origin main', 'git push --set-upstream origin main', 'git push origin main -u']) expect(type(reach('push'), line).screen, line).toBe('solved');
+  });
+  test('git push on a new branch says what to type, and is free', () => {
+    expect(type(reach('push-branch'), 'git push')).toMatchObject({ patience: PATIENCE, said: { fix: 'git push -u origin fix-signup' } });
+  });
+  test('a push of the wrong branch costs a coffee', () => {
+    expect(type(reach('push-branch'), 'git push origin main')).toMatchObject({ patience: PATIENCE - 1, said: { text: 'GitHub already has all of that. It cost Maya one coffee.' } });
+  });
+  test('the open pull request gets the new commit by itself, and cannot be merged before', () => {
+    let game = reach('review');
+    expect(click(game, { act: 'merge-pull', url: APP, number: 1 })).toMatchObject({ screen: 'task', repo: game.repo, patience: PATIENCE });
+    for (const line of ['git add .', 'git commit -m "x"', 'git push']) game = type(game, line);
+    expect(game).toMatchObject({ screen: 'solved', patience: PATIENCE });
+    expect(site(game)?.pulls).toHaveLength(1);
+  });
+  test('after merging on GitHub, Priya says what the computer still needs', () => {
+    let game = click(reach('merge-pull'), { act: 'merge-pull', url: APP, number: 1 });
+    expect(game).toMatchObject({ screen: 'task', said: { text: expect.stringContaining('Go to `main` first.') as string } });
+    expect(game.said?.fix).toBeUndefined();
+    game = type(game, 'git switch main');
+    expect(hint(hint(game))).toMatchObject({ screen: 'task', said: { fix: 'git pull' } });
+    expect(type(game, 'git pull').screen).toBe('solved');
+  });
+  test('launch: a pull request without "Fixes #1" is taken back, and merging the right one closes the issue', () => {
+    let game = reach('launch');
+    for (const line of ['git switch -c alarm', 'git add .', 'git commit -m "Fix it"', 'git push -u origin alarm']) game = type(game, line);
+    const before = game.repo;
+    const ask = { act: 'open-pull', url: APP, branch: 'alarm', title: 'Fix it' } as const;
+    game = click(game, ask);
+    expect(game).toMatchObject({ screen: 'task', patience: PATIENCE, repo: before, said: { text: 'Write `Fixes #1` in the description, so the issue closes by itself.' } });
+    game = click(game, { ...ask, body: 'This fixes #1, finally' });
+    expect(site(game)?.issues[0]?.open).toBe(true);
+    game = click(game, { act: 'merge-pull', url: APP, number: 2 });
+    expect(site(game)?.issues[0]?.open).toBe(false);
+    expect(type(type(game, 'git switch main'), 'git pull')).toMatchObject({ screen: 'solved', patience: PATIENCE });
+  });
+  test('launch: an extra issue on the way does no harm', () => {
+    let game = click(reach('launch'), { act: 'open-issue', url: APP, title: 'Something else' });
+    while (game.screen === 'task') game = next(game);
+    expect(game).toMatchObject({ screen: 'solved', patience: PATIENCE });
+  });
+  test('hints spell out the clicks', () => {
+    expect(hint(reach('new-repo')).said?.text).toContain('**New repository**');
+    expect(hint(hint(reach('launch', { ...(STARTS[2] as Game) }))).said?.fix).toBe('git switch -c fix-1');
+    expect(hint(hint(reach('open-pull'))).said?.text).toContain('**Create pull request**');
+  });
+  test('a reload brings GitHub back too', () => {
+    const game = reach('merge-pull');
+    expect(load(save(game)).repo).toEqual(game.repo);
+  });
+  test('a game saved before Day 3 existed goes on where it was', () => {
+    const old = JSON.parse(save(reach('merge'))) as { repo: Record<string, unknown> };
+    for (const key of ['origin', 'tracking', 'upstream', 'online']) delete old.repo[key];
+    expect(load(JSON.stringify(old))).toMatchObject({ screen: 'task', day: 1, task: 'merge', repo: { origin: null, online: {} } });
+  });
+});
+
+describe('saving', () => {
+  test('a reload in the middle of a merge brings everything back', () => {
+    const merging = type(reach('conflict'), 'git merge new-slogan');
+    expect(load(save(merging)).repo).toEqual(merging.repo);
+  });
+  test('a reload brings everything back', () => {
+    const game = type(type(reach('choose'), 'git add .'), 'git init');
+    expect(load(save(game))).toEqual({ ...game, said: null, shown: null, beat: 0 });
+  });
+  test.each([null, '', '{', '[]', '{"version":1}', '{"version":2}'])('a broken save starts fresh: %s', (text) => expect(load(text)).toEqual(newGame()));
+  test('someone who finished the first five tasks goes on with the sixth', () => {
+    const old = { version: 1, screen: 'finished', turn: 3, step: 6, skills: { add: { shaky: 1, alone: 2 } } };
+    expect(load(JSON.stringify(old))).toMatchObject({ screen: 'task', day: 0, turn: 3, task: 'diff', patience: PATIENCE, skills: old.skills });
+  });
+  test('so does one with a broken part', () => {
+    const good = JSON.parse(save(startDay(newGame()))) as Record<string, unknown>;
+    for (const key of ['screen', 'day', 'turn', 'step', 'task', 'repo', 'patience', 'hints', 'stumbled', 'skills']) expect(load(JSON.stringify({ ...good, [key]: 'no' })), key).toEqual(newGame());
+  });
+});
+
+test('files are never changed in place', () => {
+  const repo = write(emptyFolder, { a: '1' });
+  run(run(repo, 'git init').repo, 'git add a');
+  expect(repo).toEqual({ ...emptyFolder, folder: { a: '1' } });
+});

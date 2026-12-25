@@ -1,77 +1,125 @@
 <script lang="ts">
-  import type { LogEntry } from '../app/index';
-  import Rich from './Rich.svelte';
-  let { log, onfix, onopen }: { log: readonly LogEntry[]; onfix: (command: string) => void; onopen: () => void } = $props();
-
-  let width = $state(720);
-  const narrow = $derived(width < 560);
-  const last = $derived(log.at(-1)?.beat);
-  const entries = $derived(log.filter((entry) => entry.beat === last));
-  const lines = $derived(
-    entries.flatMap((entry) => [
-      ...(entry.line && !(narrow && entry.tone !== 'enemy') ? [{ text: `${entry.prompt} ${entry.line}`, tone: entry.tone === 'enemy' ? 'enemy' : 'typed' }] : []),
-      ...entry.output.map((text) => ({ text, tone: entry.tone })),
-    ]),
-  );
-  const help = $derived(entries.findLast((entry) => entry.help !== null)?.help ?? null);
-  // With help below, two lines of Git's own words are enough to recognise the message later.
-  const room = $derived(narrow ? 2 : help ? 3 : 4);
-  const shown = $derived(lines.length > room ? lines.slice(0, room - 1) : lines);
-  const more = $derived(lines.length - shown.length);
+  import type { Shown } from '../game';
+  let { shown, github, solved, onhint }: { shown: Shown | null; github: boolean; solved: boolean; onhint: () => void } = $props();
+  /** Of a refused command, only the line that says what's wrong. Priya explains the rest. */
+  const trouble = (output: readonly string[]): readonly string[] => [output.find((line) => /^(error|fatal): /.test(line)) ?? output.at(-1) ?? []].flat();
+  const lines = $derived(shown === null ? [] : shown.kind === 'refused' ? trouble(shown.output) : shown.output);
+  let panel = $state<HTMLElement>();
+  // A small screen can't hold a whole diff, so it starts at the first line that changed.
+  $effect(() => {
+    void shown;
+    const first = panel?.querySelector<HTMLElement>('.plus, .minus');
+    if (panel) panel.scrollTop = first && panel.scrollHeight > panel.clientHeight ? first.offsetTop - panel.offsetTop - 24 : 0;
+  });
+  const toneOf = (line: string): string => {
+    if (line === '') return 'gap';
+    if (shown?.kind === 'refused' || line.startsWith('CONFLICT')) return 'bad';
+    if (shown?.command !== 'diff' || /^(\+\+\+|---) /.test(line)) return '';
+    return line.startsWith('+') ? 'plus' : line.startsWith('-') ? 'minus' : '';
+  };
 </script>
 
-<div class="output" bind:clientWidth={width}>
-  {#each shown as line, i (i)}
-    <p class={line.tone}>{line.text}</p>
-  {/each}
-  {#if more > 0}<button type="button" class="more" onclick={onopen}>{more} more {more === 1 ? 'line' : 'lines'}, open the log</button>{/if}
-  {#if help}
-    <div class="help">
-      <p><Rich text={help.say} /></p>
-      {#if help.fix}<button type="button" onclick={() => help.fix && onfix(help.fix)}>{help.fix}</button>{/if}
-    </div>
+<div class="row">
+<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+<div class={['output', { solved, short: solved && github }]} bind:this={panel} tabindex="0" role="log" aria-label="What Git said">
+  {#if shown}
+    <p class="typed">$ {shown.line}</p>
+    {#each lines as line, i (i)}<p class={toneOf(line)}>{line || '\u00a0'}</p>{/each}
+    {#if lines.length === 0 && shown.kind !== 'refused'}<p class="plain">{shown.kind === 'look' ? 'Git has nothing to show.' : 'Done. No news is good news.'}</p>{/if}
+  {:else}
+    <p class="plain">{github ? 'Type a command, tap the words, or open GitHub.' : 'Type a command, or tap the words.'}</p>
   {/if}
+</div>
+{#if !solved}<button type="button" class="hint" onclick={onhint}>Hint</button>{/if}
 </div>
 
 <style>
-  .output {
-    display: grid;
-    gap: 2px;
+  .row {
+    display: flex;
+    gap: 8px;
     min-width: 0;
+  }
+  .hint {
+    flex: none;
+    min-width: 92px;
+    border-color: #d9a400;
+    background: #ffe9a8;
+    font-weight: 700;
+  }
+  .output {
+    flex: 1;
+    min-width: 0;
+    min-height: 106px;
+    max-height: 190px;
+    padding: 9px 16px;
+    overflow: auto;
+    border-radius: 12px;
+    background: #efe3cd;
+    font-family: var(--mono);
+    font-size: 15px;
+    line-height: 1.45;
+  }
+  .solved {
+    max-height: 230px;
   }
   p {
-    min-width: 0;
-    overflow-wrap: anywhere;
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    tab-size: 4;
+  }
+  .gap {
+    line-height: 0.7;
   }
   .typed {
-    color: var(--dust);
+    font-weight: 700;
   }
-  .error,
-  .enemy {
-    color: var(--bug);
+  .plain {
+    color: #5a5462;
+    font-family: var(--text);
+    font-size: 17px;
   }
-  .help {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 12px;
+  .bad,
+  .minus {
+    color: #a3221c;
   }
-  button {
-    min-height: 44px;
-    padding: 0 12px;
-    border: 2px solid var(--line);
-    background: var(--slab);
-    color: var(--frost);
-    overflow-wrap: anywhere;
+  .plus {
+    color: #0f6239;
   }
-  .more {
-    min-height: 44px;
-    margin-block: -11px; /* a full-size target in the space of a line */
-    justify-self: start;
-    padding: 0;
-    border: 0;
-    background: none;
-    text-decoration: underline;
+  .plus,
+  .minus {
+    font-weight: 700;
+  }
+  /* A small laptop, with the browser's own bars taking their share. */
+  @media (max-height: 740px) and (min-width: 701px) {
+    .output {
+      min-height: 62px;
+      max-height: 84px;
+    }
+    .solved {
+      max-height: 128px;
+    }
+  }
+  @media (max-width: 700px) {
+    .hint {
+      min-width: 0;
+      padding: 0 11px;
+    }
+    .output {
+      min-height: 0;
+      height: 58px;
+      padding: 4px 10px;
+      font-size: 13px;
+      line-height: 1.35;
+    }
+    .solved {
+      height: auto;
+      max-height: 132px;
+    }
+    .short {
+      max-height: 94px;
+    }
+    .plain {
+      font-size: 15px;
+    }
   }
 </style>

@@ -1,25 +1,16 @@
 <script lang="ts">
-  import { ui } from './ui.svelte';
-  import { piecesOf } from './words';
+  // Shows `words in backticks` as code and **buttons** as small buttons. Everything stays plain text, never HTML.
   let { text }: { text: string } = $props();
+  const parts = $derived(text.split(/(`[^`]*`|\*\*[^*]+\*\*)/));
 </script>
 
-<!-- One line on purpose: spaces between the pieces would show. -->
-{#each piecesOf(text) as piece, i (i)}{#if piece.kind === 'code'}<code>{piece.text}</code>{:else if piece.kind === 'word'}<button type="button" class="word" onclick={() => (ui.word = piece.word)}>{piece.text}</button>{:else}{piece.text}{/if}{/each}
+{#each parts as part, i (i)}{#if part.startsWith('`')}<code>{part.slice(1, -1)}</code>{:else if part.startsWith('**')}<b class="button">{part.slice(2, -2)}</b>{:else}{part}{/if}{/each}
 
 <style>
-  code {
-    font: inherit;
-    color: var(--frost);
-    overflow-wrap: anywhere;
-  }
-  button {
-    display: inline;
-    padding: 0;
-    border: 0;
-    background: none;
-    color: inherit;
-    text-decoration: underline dotted;
-    text-underline-offset: 3px;
+  .button {
+    padding: 0 6px;
+    border: 1px solid currentColor;
+    border-radius: 6px;
+    white-space: nowrap;
   }
 </style>

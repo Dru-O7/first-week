@@ -1,51 +1,61 @@
-# Detached HEAD
+# First Week
 
-A browser roguelike you play with real Git commands. Files are attacks, commits land them, and enemies use Git too. It's made for people who have never used Git.
+A small, funny browser game that teaches Git and GitHub to people who have never used them.
 
-Everything runs in the browser. There is no server, no account and no tracking. After the first visit it also works offline.
+You're the new hire at a tiny startup that makes a plant-watering app. Your coworkers send you tasks, and you solve them with real Git commands and a practice GitHub page. By the end you can put a project of your own on GitHub.
 
-A run is saved after every command. "Play today's dungeon" gives everyone the same dungeon for a day, and "Move your progress" copies stars, lessons and settings to another device.
+## What you learn
+
+| Day | You learn to | With |
+|---|---|---|
+| 1. Save your work | Save, look back and undo mistakes | `init`, `status`, `add`, `commit`, `diff`, `log`, `restore` |
+| 2. Try things safely | Work on a branch, merge it and settle a conflict | `switch`, `merge` |
+| 3. Work with the team | Share your work and get it reviewed | `remote`, `push`, `pull`, `clone`, pull requests, issues |
+
+After Day 3 comes a checklist for your own first project, with commands to copy.
+
+## How it plays
+
+- **Type or tap.** It works on a laptop and on a phone.
+- **Four boxes show what Git does.** Files move from your folder to Staged, Commits and GitHub.
+- **Any correct solution counts.** The game checks the result, not what you typed.
+- **Hints are free.** The first press says which command helps, and the second shows the whole line.
+- **Mistakes cost coffee.** A real command that doesn't help uses up one of the boss's five cups. With none left, the day starts again. Typos, looking around and new commands never cost any.
+- **The cheat sheet is always one tap away.** It lists every command you've learned so far.
+
+Everything runs in your browser, and your progress is saved there. There is no account, no server and no tracking. The practice GitHub page isn't connected to the real one.
 
 ## Run it
 
-You need Node 22.12 or newer (24 is recommended).
+You need [Node](https://nodejs.org) 22.12 or newer.
 
 ```sh
 npm install
 npm run dev
 ```
 
-## Checks
+Then open the address it prints.
+
+To put it online, run `npm run build` and upload the `dist/` folder to any host for static files.
+
+## Work on it
 
 | Command | What it does |
 |---|---|
-| `npm run check` | Types, for TypeScript and Svelte |
-| `npm test` | Engine, rules and content tests. Needs `git` on your path |
-| `npm run sim` | Five bots play 1,000 seeded runs each. Fails if a win rate leaves its target. `npm run sim 100` is quicker and rougher, and `npm run sim 1000 4` plays only the fourth bot |
-| `npm run build` | Lints, including the layer rules, then builds into `dist/` |
-| `npm run size` | Fails if the build is over its size budget |
-| `npm run test:e2e` | Plays the built game in Chromium |
-| `npm run verify` | All of the above, in order |
+| `npm test` | Tests the rules, and compares the pretend Git with real Git. Needs `git` installed |
+| `npm run build` | Checks the types, then builds the game into `dist/` |
+| `npm run test:e2e` | Plays the built game in a browser, by typing and by tapping. Run `npm run build` first, and `npx playwright install chromium` once |
 
-The browser tests need Chromium once: `npx playwright install chromium`.
+The pretend Git must never teach something false. That's why the tests run every task's solution, the checklist and hundreds of random commands in real Git too, always in temporary folders.
 
-## How the code is laid out
+| Path | What it holds |
+|---|---|
+| `src/git/` | The pretend Git, made of pure functions |
+| `src/github/` | The practice GitHub: repositories, issues and pull requests |
+| `src/tasks.ts` | Every task: who asks, the goal, the start, the solution and the replies |
+| `src/sheet.ts` | The cheat sheet and the checklist |
+| `src/plan.ts` | Finds the shortest way to a goal, for hints and patience |
+| `src/game.ts` | The days, patience, practice tasks and saving |
+| `src/ui/` | The screens, in Svelte. The practice GitHub page is in `src/ui/page/` |
 
-| Folder | Job | May import |
-|---|---|---|
-| `src/engine` | A small Git simulator, tested against real Git | nothing |
-| `src/game` | Fight rules and the run | `engine` |
-| `src/content` | Enemies, files, Duck rules and text | types from `game` |
-| `src/app` | Use cases, saves and what the screen shows | `game`, `content` |
-| `src/adapters` | Browser storage, clipboard, sound, updates, locks | `app` |
-| `src/ui` | Svelte components | `app` |
-
-`tools/bots.ts` holds the balance bots, and `tests/` has one folder per kind of test.
-
-A wrong import fails `npm run build`.
-
-## Hosting
-
-`dist/` is a folder of static files. The host must send the headers in `public/_headers`. Netlify and Cloudflare Pages read that file as it is. Offline play needs HTTPS, or `localhost`.
-
-The full design is in [prd.md](prd.md). Choices it left open are in [DECISIONS.md](DECISIONS.md).
+The original plan is in [prd.md](prd.md).

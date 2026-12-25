@@ -1,42 +1,315 @@
 <script lang="ts">
-  import type { App, AppView } from '../app/index';
-  import Dialog from './Dialog.svelte';
-  import Game from './Game.svelte';
-  import Title from './Title.svelte';
-  import { ui } from './ui.svelte';
-  import { meaningOf, plain } from './words';
+  import { tick } from 'svelte';
+  import { click, dayOf, hint, isLastDay, isLaunched, keep, learned, load, newGame, nextStep, nextTask, offered, openDay, restartDay, save, startDay, taskOf, type as typeLine } from '../game';
+  import type { Game } from '../game';
+  import { isAct } from '../github/site';
+  import type { Act } from '../github/site';
+  import { loadSettings } from '../settings';
+  import type { Settings } from '../settings';
+  import Boxes from './Boxes.svelte';
+  import Chat from './Chat.svelte';
+  import CheatSheet from './CheatSheet.svelte';
+  import Checklist from './Checklist.svelte';
+  import CommandBar from './CommandBar.svelte';
+  import Cups from './Cups.svelte';
+  import Face from './Face.svelte';
+  import Launch from './Launch.svelte';
+  import Output from './Output.svelte';
+  import Rich from './Rich.svelte';
+  import Tools from './Tools.svelte';
+  import Page from './page/Page.svelte';
+  import { play, soundFor } from './sound';
 
-  let { app }: { app: App } = $props();
-  // svelte-ignore state_referenced_locally
-  let view = $state.raw<AppView>(app.view);
-  $effect(() => app.subscribe((next) => (view = next)));
+  const KEY = 'first-week';
+  const SETTINGS = 'first-week-settings';
+  const read = (key: string): string | null => {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null; // private windows may not allow it. The game still works, it just isn't saved
+    }
+  };
+  const write = (key: string, text: string): void => {
+    try {
+      localStorage.setItem(key, text);
+    } catch {
+      // not saved, see above
+    }
+  };
+
+  let game = $state.raw(load(read(KEY)));
+  let settings = $state.raw<Settings>(loadSettings(read(SETTINGS)));
+  let open = $state<'sheet' | 'checklist' | null>(null);
+  /** Stays true when the player starts over, so the whole cheat sheet and the checklist stay within reach. */
+  const launched = $derived(settings.launched || isLaunched(game));
+  let bar = $state<CommandBar>();
+  let go = $state<HTMLButtonElement>();
+  const day = $derived(dayOf(game));
+  const task = $derived(taskOf(game));
+  const solved = $derived(game.screen === 'solved');
+  /** The GitHub page opens on Day 3, in place of the boxes. */
+  const github = $derived(game.day >= 2);
+  let onPage = $state(false);
+  const nextClick = $derived.by((): Act | null => {
+    const next = solved ? null : nextStep(game);
+    return next !== null && typeof next === 'object' && isAct(next) ? next : null;
+  });
+  /** Its buttons light up only after the second hint. */
+  const lead = $derived(game.hints === 2 ? nextClick : null);
+
+  function change(next: Game): void {
+    if (next.step !== game.step || next.day !== game.day || !['task', 'solved'].includes(next.screen)) onPage = false;
+    const sound = soundFor(game, next);
+    if (sound && settings.sound) play(sound);
+    game = next;
+    write(KEY, save(next));
+    if (isLaunched(next)) set({ launched: true });
+  }
+  function set(some: Partial<Settings>): void {
+    settings = { ...settings, ...some };
+    write(SETTINGS, JSON.stringify(settings));
+  }
+  function toggleSound(): void {
+    set({ sound: !settings.sound });
+    if (settings.sound) play('move');
+  }
+
+  function act(step: Act): boolean {
+    const before = game.repo;
+    change(click(game, step));
+    return game.repo !== before;
+  }
+  /** Goes back to the computer with something for the command box. */
+  async function toCommand(use: (bar: CommandBar) => void): Promise<void> {
+    onPage = false;
+    await tick();
+    if (bar) use(bar);
+  }
+
+  // The big button gets the focus, so Enter goes on. A short wait keeps one long key press from skipping the reply.
+  $effect(() => {
+    if (game.screen === 'task') return;
+    const timer = setTimeout(() => void tick().then(() => go?.focus({ preventScroll: true })), 500);
+    return () => clearTimeout(timer);
+  });
 </script>
 
-<svelte:window onpointerdowncapture={(event) => (ui.touch = event.pointerType === 'touch')} />
+{#snippet tools()}<Tools sound={settings.sound} onsound={toggleSound} onsheet={() => (open = 'sheet')} />{/snippet}
 
-{#if view.screen === 'title'}
-  <Title {app} {view} />
-{:else if view.screen === 'elsewhere'}
-  <main>
-    <h1>Detached HEAD</h1>
-    <p>The game is open in another tab. Close that one, then reload this page.</p>
-  </main>
-{:else if view.screen === 'run' && view.run}
-  <Game {app} {view} run={view.run} />
+{#if open === 'sheet'}
+  <CheatSheet skills={learned(game, launched)} onclose={() => (open = null)} onlist={launched ? () => (open = 'checklist') : null} />
+{:else if open === 'checklist'}
+  <Checklist ticks={settings.ticks} ontick={(step, done) => set({ ticks: done ? [...settings.ticks, step] : settings.ticks.filter((one) => one !== step) })} onclose={() => (open = null)} />
 {/if}
 
-{#if ui.word !== null}
-  <Dialog title={ui.word} onclose={() => (ui.word = null)}><p>{plain(meaningOf(ui.word))}</p></Dialog>
+{#if game.screen === 'task' || solved}
+  <main class={['desk', { 'on-page': onPage }]}>
+    <header>
+      <h1>{day.name}<span class="about">: {day.about}</span></h1>
+      <div class="steps" role="img" aria-label="Task {game.step + 1} of {day.steps.length}">
+        {#each day.steps as _, i (i)}<span class={{ done: i < game.step || (i === game.step && solved), now: i === game.step && !solved }}></span>{/each}
+      </div>
+      <Cups left={game.patience} />
+      {@render tools()}
+    </header>
+    <Chat from={task.from} mood={solved ? 'happy' : 'calm'} text={solved ? task.reply : task.message} bubble={solved ? null : game.said} goal={task.goal} lesson={solved ? task.lesson : null} onfix={(line) => void toCommand((to) => to.fill(line))} />
+    {#if onPage}
+      <Page repo={game.repo} ideas={task.solution} {lead} {solved} onact={act} onclose={() => (onPage = false)} onhint={() => change(hint(game))} onpaste={(text) => void toCommand((to) => to.paste(text))} />
+    {:else}
+      <Boxes repo={game.repo} looked={game.shown?.command === 'status'} beat={game.beat} {github} beckon={lead !== null} onkeep={(choice) => change(keep(game, choice))} onopen={() => (onPage = true)} onpaste={(text) => bar?.paste(text)} />
+      <Output shown={game.shown} {github} {solved} onhint={() => change(hint(game))} />
+    {/if}
+    {#if solved}
+      <div class="next"><button type="button" class="main" bind:this={go} onclick={() => change(nextTask(game))}>{game.step + 1 < day.steps.length ? 'Next task' : isLastDay(game) ? 'Launch the app' : 'Finish'}</button></div>
+    {:else}
+      {#key `${game.day}-${game.turn}-${game.step}`}
+        <div hidden={onPage}><CommandBar bind:this={bar} repo={game.repo} commands={offered(game)} note={task.note ?? 'Save my work'} branch={task.branch ?? null} onrun={(line) => change(typeLine(game, line))} /></div>
+      {/key}
+    {/if}
+  </main>
+{:else}
+  <main class="card">
+    <div class="corner">{@render tools()}</div>
+    {#if game.screen === 'intro'}
+      <div class="team" aria-hidden="true"><Face who="maya" mood="happy" /><Face who="leo" /><Face who="priya" mood="happy" /><Face who="sam" mood="worried" /></div>
+      <h1>First Week</h1>
+      <p>You're the new hire at a tiny startup. Our app reminds people to water their plants.</p>
+      <button type="button" class="main" bind:this={go} onclick={() => change(startDay(game))}>Start Day 1</button>
+    {:else if game.screen === 'day-intro'}
+      <Face who="priya" mood="happy" size={110} />
+      <h1>{day.name}: {day.about}</h1>
+      <p>{day.intro}</p>
+      <button type="button" class="main" bind:this={go} onclick={() => change({ ...game, screen: 'task' })}>Start {day.name}</button>
+    {:else if game.screen === 'sent-home'}
+      <Face who="maya" mood="worried" size={110} />
+      <h1>Out of coffee</h1>
+      <p>"I need sleep, and so do you. Let's try this day again tomorrow."</p>
+      <button type="button" class="main" bind:this={go} onclick={() => change(restartDay(game))}>Start {day.name} again</button>
+    {:else if isLastDay(game)}
+      <Launch />
+      <h1>We launched!</h1>
+      <p>"The app is live, and the plants are thrilled. The job is yours for good!"</p>
+      <button type="button" class="main" bind:this={go} onclick={() => (open = 'checklist')}>Now do it for real</button>
+      <div class="again">
+        <button type="button" onclick={() => change(restartDay(game))}>Play {day.name} again</button>
+        <button type="button" onclick={() => change({ ...restartDay(game, 0), skills: newGame().skills })}>Start over from Day 1</button>
+      </div>
+    {:else}
+      <Face who="maya" mood="happy" size={110} />
+      <h1>{day.name} is done</h1>
+      <p><Rich text={day.summary} /></p>
+      <button type="button" class="main" bind:this={go} onclick={() => change(openDay(game, game.day + 1))}>Start Day {game.day + 2}</button>
+    {/if}
+  </main>
 {/if}
 
 <style>
-  main {
+  .desk {
     display: grid;
-    place-content: center;
+    grid-template-columns: minmax(0, 1fr);
+    overflow: clip;
+    gap: 14px;
+    max-width: 1160px;
+    margin: 0 auto;
+    padding: 14px 24px 20px;
+  }
+  .on-page {
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    height: 100dvh;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+  }
+  header h1 {
+    font-size: 20px;
+    white-space: nowrap;
+  }
+  .steps {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    gap: 6px;
+  }
+  .steps span {
+    flex: 0 1 14px;
+    height: 14px;
+    border: 2px solid var(--commits);
+    border-radius: 50%;
+  }
+  .steps .done {
+    background: var(--commits);
+  }
+  .steps .now {
+    border-color: var(--ink);
+    background: #ffd166;
+  }
+  .next {
+    display: grid;
+    place-items: center;
+    min-height: 64px;
+  }
+  .next button {
+    min-width: 240px;
+    min-height: 54px;
+    font-size: 22px;
+  }
+  .card {
+    display: grid;
+    align-content: center;
     justify-items: center;
-    gap: 12px;
+    gap: 18px;
     min-height: 100dvh;
-    padding: 16px;
+    max-width: 640px;
+    margin: 0 auto;
+    padding: 24px;
     text-align: center;
+  }
+  .card h1 {
+    font-size: 44px;
+    line-height: 1.1;
+  }
+  .card p {
+    font-size: 22px;
+  }
+  .card button {
+    min-height: 58px;
+    padding: 0 32px;
+    font-size: 22px;
+  }
+  .team,
+  .again {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+  }
+  .card .again button {
+    min-height: 48px;
+    padding: 0 16px;
+    font-size: 18px;
+  }
+  .corner {
+    position: absolute;
+    top: 18px;
+    right: 24px;
+  }
+  @media (max-height: 740px) and (min-width: 701px) {
+    .desk {
+      gap: 8px;
+      padding: 6px 24px;
+    }
+  }
+  @media (max-width: 700px) {
+    .desk {
+      gap: 5px;
+      padding: 5px 10px;
+    }
+    header {
+      gap: 6px;
+    }
+    header h1 {
+      font-size: 16px;
+    }
+    .steps {
+      gap: 2px;
+    }
+    .steps span {
+      flex: 1;
+      width: auto;
+      min-width: 0;
+      max-width: 10px;
+      height: 10px;
+      border-width: 1.5px;
+      border-radius: 5px;
+    }
+    .corner {
+      top: 5px;
+      right: 10px;
+    }
+    .card .again button {
+      padding: 0 10px;
+      font-size: 15px;
+    }
+    .next {
+      min-height: 0;
+    }
+    .next button {
+      min-height: 48px;
+    }
+    .about {
+      display: none;
+    }
+    .card h1 {
+      font-size: 34px;
+    }
+    .card p {
+      font-size: 18px;
+    }
+    .team :global(svg) {
+      width: 62px;
+      height: 62px;
+    }
   }
 </style>
