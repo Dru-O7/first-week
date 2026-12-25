@@ -1,35 +1,61 @@
 # First Week
 
-A small, funny browser game that teaches Git and GitHub to people who have never used them. You're the new hire at a tiny startup, and each task is solved with real Git commands.
+A small, funny browser game that teaches Git and GitHub to people who have never used them.
 
-Everything runs in the browser. There is no server, no account and no tracking.
+You're the new hire at a tiny startup that makes a plant-watering app. Your coworkers send you tasks, and you solve them with real Git commands and a practice GitHub page. By the end you can put a project of your own on GitHub.
 
-**Done so far:** Day 1 (saving, looking back, undoing), Day 2 (branches, merging, a conflict) and Day 3 (a practice GitHub page: push, pull, pull requests, issues). The full plan is in [prd.md](prd.md).
+## What you learn
+
+| Day | You learn to | With |
+|---|---|---|
+| 1. Save your work | Save, look back and undo mistakes | `init`, `status`, `add`, `commit`, `diff`, `log`, `restore` |
+| 2. Try things safely | Work on a branch, merge it and settle a conflict | `switch`, `merge` |
+| 3. Work with the team | Share your work and get it reviewed | `remote`, `push`, `pull`, `clone`, pull requests, issues |
+
+After Day 3 comes a checklist for your own first project, with commands to copy.
+
+## How it plays
+
+- **Type or tap.** It works on a laptop and on a phone.
+- **Four boxes show what Git does.** Files move from your folder to Staged, Commits and GitHub.
+- **Any correct solution counts.** The game checks the result, not what you typed.
+- **Hints are free.** The first press says which command helps, and the second shows the whole line.
+- **Mistakes cost coffee.** A real command that doesn't help uses up one of the boss's five cups. With none left, the day starts again. Typos, looking around and new commands never cost any.
+- **The cheat sheet is always one tap away.** It lists every command you've learned so far.
+
+Everything runs in your browser, and your progress is saved there. There is no account, no server and no tracking. The practice GitHub page isn't connected to the real one.
 
 ## Run it
 
-You need Node 22.12 or newer.
+You need [Node](https://nodejs.org) 22.12 or newer.
 
 ```sh
 npm install
 npm run dev
 ```
 
-## Checks
+Then open the address it prints.
+
+To put it online, run `npm run build` and upload the `dist/` folder to any host for static files.
+
+## Work on it
 
 | Command | What it does |
 |---|---|
-| `npm test` | Tests the rules, and plays random sessions in the pretend Git and in real Git to compare every answer. Needs `git` on your path |
-| `npm run build` | Checks types, then builds static files into `dist/` |
-| `npm run test:e2e` | Plays the built game in Chromium, by typing and by tapping. Run `npx playwright install chromium` once first |
+| `npm test` | Tests the rules, and compares the pretend Git with real Git. Needs `git` installed |
+| `npm run build` | Checks the types, then builds the game into `dist/` |
+| `npm run test:e2e` | Plays the built game in a browser, by typing and by tapping. Run `npm run build` first, and `npx playwright install chromium` once |
 
-## Where things are
+The pretend Git must never teach something false. That's why the tests run every task's solution, the checklist and hundreds of random commands in real Git too, always in temporary folders.
 
 | Path | What it holds |
 |---|---|
-| `src/git/` | A small Git simulator made of pure functions |
+| `src/git/` | The pretend Git, made of pure functions |
 | `src/github/` | The practice GitHub: repositories, issues and pull requests |
 | `src/tasks.ts` | Every task: who asks, the goal, the start, the solution and the replies |
+| `src/sheet.ts` | The cheat sheet and the checklist |
 | `src/plan.ts` | Finds the shortest way to a goal, for hints and patience |
 | `src/game.ts` | The days, patience, practice tasks and saving |
-| `src/ui/` | Svelte components. The practice GitHub page is in `src/ui/page/` |
+| `src/ui/` | The screens, in Svelte. The practice GitHub page is in `src/ui/page/` |
+
+The original plan is in [prd.md](prd.md).

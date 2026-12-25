@@ -52,15 +52,25 @@ export interface Game {
 const knownOf = (game: Game, skill: Skill): Known => game.skills[skill] ?? { shaky: 0, alone: 0 };
 export const dayOf = (game: Game): Day => DAYS[game.day] ?? (DAYS[0] as Day);
 export const isLastDay = (game: Game): boolean => game.day === DAYS.length - 1;
+/** The app is out, and the player has done every day. */
+export const isLaunched = (game: Game): boolean => isLastDay(game) && game.screen === 'day-done';
 
 /** Practice tasks take other names from the lists, so they never use the same files as the day's own tasks. */
 const placeOf = (game: Game): number => (PRACTICE.includes(game.task) ? 2 * dayOf(game).steps.slice(0, game.step + 1).filter((step) => step === 'practice').length : 0);
 export const taskOf = (game: Game): Task => taskFor(game.task, namesFor(game.turn, placeOf(game)));
 
-const taught = (steps: Day['steps']): readonly Skill[] => steps.flatMap((step) => (step === 'practice' ? [] : (taskFor(step, namesFor(0)).teaches ?? [])));
+export const taught = (steps: Day['steps']): readonly Skill[] => steps.flatMap((step) => (step === 'practice' ? [] : (taskFor(step, namesFor(0)).teaches ?? [])));
 const taughtToday = (game: Game): readonly Skill[] => taught(dayOf(game).steps.slice(0, game.step + 1));
 /** What the player has met so far, in the order it was taught. */
 export const known = (game: Game): readonly Skill[] => [...DAYS.slice(0, game.day).flatMap(({ steps }) => taught(steps)), ...taughtToday(game)];
+
+/** What the cheat sheet shows. A command that's still being taught stays out until its task is solved. */
+export function learned(game: Game, everything = false): readonly Skill[] {
+  if (everything) return SKILLS;
+  const now = ['solved', 'day-done'].includes(game.screen) ? undefined : taskOf(game).teaches;
+  const before = known(game).filter((skill) => skill !== now);
+  return SKILLS.filter((skill) => before.includes(skill) || (game.skills[skill]?.alone ?? 0) > 0);
+}
 
 const WORDS_AT_ONCE = 5;
 /** The commands to offer for tapping: the ones this task needs, filled up with others, newest first. */

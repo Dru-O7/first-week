@@ -41,11 +41,14 @@
     opacity: 0;
   }
   @media (max-width: 700px) {
+    .cups {
+      gap: 0;
+    }
     .name {
       display: none;
     }
     svg {
-      width: 20px;
+      width: 19px;
       height: 20px;
     }
   }

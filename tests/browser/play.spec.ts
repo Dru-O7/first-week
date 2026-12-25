@@ -8,7 +8,7 @@ import { DAYS } from '../../src/tasks';
 import type { Keep } from '../../src/tasks';
 
 const box = (page: Page) => page.getByLabel('Git command');
-const next = (page: Page) => page.getByRole('button', { name: /^(Next task|Finish)$/ });
+const next = (page: Page) => page.getByRole('button', { name: /^(Next task|Finish|Launch the app)$/ });
 const cups = (page: Page, left: number) => expect(page.getByRole('img', { name: `Maya's patience: ${left} of 5 coffees left` })).toBeVisible();
 
 async function type(page: Page, line: string): Promise<void> {
@@ -23,15 +23,17 @@ const lineToKeep = (game: Game, step: Keep) => game.repo.merging?.files[step.fil
 async function fits(page: Page): Promise<void> {
   const size = page.viewportSize() ?? { width: 0, height: 0 };
   // The glow around a button that comes next never ends.
-  await page.waitForFunction(() => document.getAnimations().every((one) => one.effect?.getTiming().iterations === Infinity));
-  const [width, height, small] = await page.evaluate(() => [
+  await page.waitForFunction(() => document.getAnimations().every((one) => one.playState === 'finished' || one.effect?.getTiming().iterations === Infinity));
+  const [width, height, small, cut] = await page.evaluate(() => [
     document.documentElement.scrollWidth,
     document.documentElement.scrollHeight,
     [...document.querySelectorAll('button')].filter((button) => button.offsetParent !== null && button.getBoundingClientRect().height < 43.5).map((button) => button.textContent),
+    [...document.querySelectorAll('header button')].filter((button) => button.getBoundingClientRect().right > innerWidth).map((button) => button.ariaLabel),
   ]);
   expect(width).toBeLessThanOrEqual(size.width);
   expect(height).toBeLessThanOrEqual(size.height + 1);
   expect(small).toEqual([]);
+  expect(cut).toEqual([]);
 }
 
 /** Takes the next step in a game that isn't on the screen. */
@@ -110,7 +112,7 @@ async function playDay(page: Page, day: number, hands: Hands): Promise<void> {
       game = keep(game, step);
     }
   }
-  await expect(page.getByRole('heading', { name: `Day ${day + 1} is done` })).toBeVisible();
+  await expect(page.getByRole('heading', { name: day === DAYS.length - 1 ? 'We launched!' : `Day ${day + 1} is done` })).toBeVisible();
   await hands.look?.();
 }
 
@@ -307,6 +309,88 @@ test('the answer stays hidden until the second hint', async ({ page }) => {
   await hint.click();
   await expect(page.getByText(answer)).toBeVisible();
   await cups(page, 5);
+});
+
+/** Opens a saved game, wherever it is. */
+async function openAt(page: Page, game: Game): Promise<void> {
+  await page.addInitScript((text) => localStorage.getItem('first-week') ?? localStorage.setItem('first-week', text), save(game));
+  await page.goto('/');
+}
+
+test('the cheat sheet grows with what the player learned, and never gives the current task away', async ({ page }) => {
+  await open(page, 0);
+  const sheet = page.getByRole('dialog', { name: 'Cheat sheet' });
+  const look = page.getByRole('button', { name: 'Cheat sheet' });
+  await look.click();
+  await expect(sheet.getByText('Nothing here yet.')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await box(page).fill('git ini');
+  await look.click();
+  await sheet.getByRole('button', { name: 'Close' }).click();
+  await expect(box(page)).toHaveValue('git ini'); // what was typed is still there
+  await type(page, 'git init');
+  await look.click();
+  await expect(sheet.getByText('Makes Git watch this folder.')).toBeVisible();
+  await expect(sheet.locator('dt')).toHaveCount(1);
+  await expect(sheet.getByRole('button', { name: 'Checklist for your own project' })).toHaveCount(0);
+  await fits(page);
+});
+
+test('the launch, the checklist with its copy buttons, and starting over', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  let game = startOf(2);
+  while (!(game.task === 'launch' && game.screen === 'solved')) game = forward(game);
+  await openAt(page, game);
+  await next(page).click();
+  await expect(page.getByRole('heading', { name: 'We launched!' })).toBeVisible();
+  await page.getByRole('button', { name: 'Now do it for real' }).click();
+  const list = page.getByRole('dialog', { name: 'Now do it for real' });
+  await list.getByRole('button', { name: 'Copy git config --global user.name "Your Name"' }).click();
+  await expect(list.getByText('Copied').first()).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('git config --global user.name "Your Name"');
+  for (const link of await list.getByRole('link').all()) {
+    await expect(link).toHaveAttribute('href', /^https:\/\/(git-scm\.com|github\.com|cli\.github\.com)/);
+    await expect(link).toHaveAttribute('target', '_blank');
+  }
+  await fits(page);
+  await list.getByLabel(/Get Git and GitHub/).check();
+  await page.reload();
+  await page.getByRole('button', { name: 'Now do it for real' }).click();
+  await expect(list.getByLabel(/Get Git and GitHub/)).toBeChecked();
+  for (const tick of await list.getByRole('checkbox').all()) await tick.check();
+  await expect(list.getByText('Your project is on GitHub!')).toBeVisible();
+  await list.getByRole('button', { name: 'Close' }).click();
+  // The checklist and the whole sheet stay, also in a new first week.
+  await page.getByRole('button', { name: 'Start over from Day 1' }).click();
+  await page.getByRole('button', { name: 'Cheat sheet' }).click();
+  await expect(page.getByText('Gets new commits from GitHub.')).toBeVisible();
+  await page.getByRole('button', { name: 'Checklist for your own project' }).click();
+  await expect(list.getByRole('checkbox').first()).toBeChecked();
+});
+
+test('sound: a note with each command, and silence after switching it off', async ({ page }) => {
+  await page.addInitScript(() => {
+    const start = OscillatorNode.prototype.start;
+    OscillatorNode.prototype.start = function (when) {
+      document.documentElement.dataset['notes'] = String(Number(document.documentElement.dataset['notes'] ?? 0) + 1);
+      start.call(this, when);
+    };
+  });
+  await open(page, 0);
+  const notes = () => page.evaluate(() => Number(document.documentElement.dataset['notes'] ?? 0));
+  expect(await notes()).toBe(0);
+  await type(page, 'git init');
+  await expect.poll(notes).toBeGreaterThan(0);
+  const sound = page.getByRole('button', { name: 'Sound' });
+  await expect(sound).toHaveAttribute('aria-pressed', 'true');
+  await sound.click();
+  await page.reload();
+  await expect(sound).toHaveAttribute('aria-pressed', 'false');
+  await next(page).click();
+  await type(page, 'git status');
+  await expect(page.getByText('You learned')).toBeVisible();
+  expect(await notes()).toBe(0);
 });
 
 test('typed text is never treated as HTML', async ({ page }) => {
