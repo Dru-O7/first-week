@@ -1,5 +1,5 @@
 import { get } from './repo';
-import type { Files } from './repo';
+import type { Files, Repo } from './repo';
 
 export interface DiffLine {
   readonly sign: ' ' | '+' | '-';
@@ -56,4 +56,24 @@ export function showDiff(name: string, before: string, after: string | undefined
     `@@ -${span('+')} +${span('-')} @@`,
     ...lines.map(({ sign, text }) => sign + text),
   ];
+}
+
+/** What `git diff` prints while a clash in a file isn't settled: one column of signs for each side. */
+export function showClash(name: string, repo: Repo): readonly string[] {
+  const sides = repo.merging?.files[name];
+  const now = get(repo.folder, name) ?? '';
+  const head = [`diff --cc ${name}`, `--- a/${name}`, `+++ b/${name}`];
+  if (!sides) return [];
+  const [ours, theirs] = [linesOf(sides.ours), linesOf(sides.theirs)];
+  if (now === sides.ours || now === sides.theirs) return head;
+  let side: 'both' | 'ours' | 'theirs' = 'both';
+  const body = linesOf(now).map((line) => {
+    if (line.startsWith('<<<<<<<')) side = 'ours';
+    else if (line === '=======') side = 'theirs';
+    else if (line.startsWith('>>>>>>>')) side = 'both';
+    else return `${{ both: '  ', ours: ' +', theirs: '+ ' }[side]}${line}`;
+    return `++${line}`;
+  });
+  const span = (lines: readonly string[]): string => `${lines.length === 0 ? 0 : 1},${lines.length}`;
+  return [...head, `@@@ -${span(ours)} -${span(theirs)} +${span(linesOf(now))} @@@`, ...body];
 }

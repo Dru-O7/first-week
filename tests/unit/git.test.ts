@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'vitest';
-import { emptyFolder, run, savedFiles, write } from '../../src/git/index';
+import { emptyFolder, run, savedFiles, tipOf, write } from '../../src/git/index';
 import type { Files, Repo } from '../../src/git/index';
 import { RealGit } from './real-git';
 
@@ -9,7 +9,7 @@ afterEach(() => {
   real = undefined;
 });
 
-const seen = (repo: Repo): unknown => ({ folder: repo.folder, staged: repo.staged, saved: savedFiles(repo), messages: repo.commits.map(({ message }) => message), branch: repo.head });
+const seen = (repo: Repo): unknown => ({ folder: repo.folder, staged: repo.staged, saved: savedFiles(repo), messages: repo.commits.map(({ message }) => message), branch: repo.head, branches: Object.keys(repo.branches).map((name) => `${name}: ${tipOf(repo, name)?.message ?? ''}`) });
 
 /** Plays the same steps in the game and in real Git, and compares after each one. */
 function both(steps: readonly (Files | string)[]): Repo {

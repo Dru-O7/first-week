@@ -1,14 +1,25 @@
 <script lang="ts">
   import { flip } from 'svelte/animate';
   import { cubicOut } from 'svelte/easing';
-  import { crossfade, scale } from 'svelte/transition';
+  import { crossfade, fade } from 'svelte/transition';
   import { folderChanges, savedFiles, stagedChanges } from '../git/index';
   import type { Change, Repo } from '../git/index';
+  import type { Keep } from '../tasks';
+  import Clash from './Clash.svelte';
+  import Commits from './Commits.svelte';
 
-  let { repo, looked, beat }: { repo: Repo; looked: boolean; beat: number } = $props();
+  let { repo, looked, beat, onkeep }: { repo: Repo; looked: boolean; beat: number; onkeep: (choice: Keep) => void } = $props();
 
   const still = matchMedia('(prefers-reduced-motion: reduce)');
-  const narrow = matchMedia('(max-width: 700px)');
+  const phone = matchMedia('(max-width: 700px)');
+  let narrow = $state(phone.matches);
+  $effect(() => {
+    const follow = (): void => {
+      narrow = phone.matches;
+    };
+    phone.addEventListener('change', follow);
+    return () => phone.removeEventListener('change', follow);
+  });
   const time = (ms: number): number => (still.matches ? 1 : ms);
 
   // A card slides from one box to the next. A staged card with nowhere to go was just saved, so it flies into Commits.
@@ -19,14 +30,17 @@
       duration: time(arriving ? 260 : 420),
       css: (t) => {
         const away = 1 - t;
-        return arriving ? `opacity:${t};transform:scale(${0.8 + 0.2 * t})` : `opacity:${t};transform:translate(${narrow.matches ? 0 : away * 260}px,${narrow.matches ? away * 60 : 0}px) scale(${0.3 + 0.7 * t})`;
+        return arriving ? `opacity:${t};transform:scale(${0.8 + 0.2 * t})` : `opacity:${t};transform:translate(${narrow ? 0 : away * 260}px,${narrow ? away * 60 : 0}px) scale(${0.3 + 0.7 * t})`;
       },
     }),
   });
 
   const loose = $derived(repo.started ? folderChanges(repo) : Object.keys(repo.folder).map((name): Change => ({ name, kind: 'new' })));
   const staged = $derived(stagedChanges(repo));
-  const quiet = $derived(repo.started ? Object.keys(repo.folder).filter((name) => !loose.some((change) => change.name === name)) : []);
+  const clashed = $derived(Object.keys(repo.merging?.files ?? {}));
+  const quiet = $derived(repo.started ? Object.keys(repo.folder).filter((name) => !loose.some((change) => change.name === name) && !clashed.includes(name)) : []);
+  /** A file that isn't on this branch lifts out of the folder, so it can be seen to go. */
+  const leave = (_node: Element): { duration: number; css: (t: number, u: number) => string } => ({ duration: time(800), css: (t, u) => `opacity:${Math.min(1, t * 2)};transform:translateY(${-u * 14}px);color:var(--folder);font-weight:700` });
   const count = $derived(Object.keys(savedFiles(repo)).length);
 </script>
 
@@ -39,15 +53,19 @@
     <h2 id="box-folder">Your folder</h2>
     <div class="inside">
       <ul>
-        {#each loose as change (change.name)}
+        {#each loose.filter(({ name }) => !clashed.includes(name)) as change (change.name)}
           <li class={['card', looked && (beat % 2 === 0 ? 'look-a' : 'look-b')]} in:receive={{ key: change.name }} out:send={{ key: change.name }} animate:flip={{ duration: time(260) }}>{@render card(change, repo.started ? change.kind : '')}</li>
         {/each}
       </ul>
-      {#if quiet.length > 0}
-        <p class="quiet"><span class="hidden">Nothing new in: </span>{quiet.join(', ')}</p>
+      {#if repo.merging}
+        {#each clashed as file (file)}<Clash {repo} merging={repo.merging} {file} {onkeep} />{/each}
       {/if}
+      <p class="quiet">
+        {#if quiet.length > 0}<span class="hidden">Nothing new in: </span>{/if}
+        {#each quiet as name (name)}<span class="saved" in:fade={{ duration: time(500) }} out:leave>{name}</span>{/each}
+      </p>
     </div>
-    <p class={['watch', { on: repo.started }]}>{repo.started ? 'Git is watching' : 'Git is not watching'}</p>
+    <p class={['watch', { on: repo.started }]}><span class="long">{'Git is '}</span>{repo.started ? 'watching' : 'not watching'}</p>
   </section>
   <span class="arrow" aria-hidden="true"></span>
   <section class={['staged', { off: !repo.started }]} aria-labelledby="box-staged">
@@ -68,15 +86,7 @@
       {#if repo.commits.length === 0}
         <p class="empty">Your saves</p>
       {:else}
-        <ol>
-          {#each repo.commits as commit, i (commit.id)}
-            <li in:scale={{ duration: time(360), delay: time(260), start: 0 }}>
-              <span class={['dot', { here: i === repo.commits.length - 1 }]} aria-hidden="true"></span>
-              <span class="message">{commit.message}</span>
-              {#if i === repo.commits.length - 1}<span class="here-label"><b>{repo.head}</b> you are here</span>{/if}
-            </li>
-          {/each}
-        </ol>
+        <Commits {repo} {time} {narrow} />
         <span class="hidden">{count} files saved</span>
       {/if}
     </div>
@@ -184,6 +194,14 @@
     color: #fff;
     font-size: 14px;
   }
+  .quiet {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 10px;
+  }
+  .quiet:not(:has(.saved)) {
+    display: none;
+  }
   .quiet,
   .empty {
     color: var(--soft);
@@ -220,58 +238,6 @@
     border-right: 0;
     border-left: 12px solid #b9b2a5;
   }
-  ol {
-    display: flex;
-    flex-direction: column-reverse;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  ol li {
-    position: relative;
-    display: grid;
-    grid-template-columns: 22px 1fr;
-    gap: 0 10px;
-    align-items: center;
-    padding-bottom: 12px;
-    transform-origin: 11px 11px;
-  }
-  /* The line to the save before this one. */
-  ol li:not(:first-child)::after {
-    content: '';
-    position: absolute;
-    top: 22px;
-    bottom: -2px;
-    left: 9.5px;
-    width: 3px;
-    background: var(--commits);
-  }
-  .dot {
-    width: 22px;
-    height: 22px;
-    border: 3px solid var(--commits);
-    border-radius: 50%;
-    background: var(--paper);
-  }
-  .dot.here {
-    background: var(--commits);
-  }
-  .message {
-    font-size: 17px;
-    font-weight: 600;
-    overflow-wrap: anywhere;
-  }
-  .here-label {
-    grid-column: 2;
-    color: var(--commits);
-    font-size: 15px;
-  }
-  .here-label b {
-    padding: 0 7px;
-    border-radius: 6px;
-    background: var(--commits);
-    color: #fff;
-  }
   @keyframes wake {
     40% {
       transform: scale(1.12);
@@ -307,7 +273,7 @@
   @media (max-width: 700px) {
     .boxes {
       grid-template-columns: 1fr;
-      gap: 5px;
+      gap: 4px;
       min-height: 0;
     }
     .arrow {
@@ -315,16 +281,20 @@
     }
     section {
       display: grid;
-      grid-template-columns: 78px 1fr;
+      grid-template-columns: 80px 1fr;
       gap: 0 8px;
       align-items: center;
-      min-height: 50px;
+      min-height: 38px;
       padding: 5px 8px;
       border-width: 2px;
       border-radius: 12px;
     }
+    .long {
+      display: none;
+    }
     h2 {
-      font-size: 15px;
+      font-size: 14.5px;
+      white-space: nowrap;
       grid-column: 1;
       grid-row: 1;
     }
@@ -366,29 +336,8 @@
       margin-right: 4px;
     }
     .github {
-      min-height: 32px;
-    }
-    ol li {
-      grid-template-columns: 16px 1fr;
-      gap: 0 7px;
-      padding-bottom: 3px;
-      transform-origin: 8px 8px;
-    }
-    ol li:not(:first-child)::after {
-      top: 16px;
-      left: 6.5px;
-    }
-    .dot {
-      width: 16px;
-      height: 16px;
-    }
-    .message {
-      font-size: 14px;
-      line-height: 1.25;
-    }
-    .here-label {
-      font-size: 13px;
-      line-height: 1.25;
+      min-height: 24px;
+      padding-block: 0;
     }
   }
 </style>

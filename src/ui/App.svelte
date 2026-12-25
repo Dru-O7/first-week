@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { day, hint, known, load, nextTask, restartDay, save, startDay, taskOf, type as typeLine } from '../game';
+  import { dayOf, hint, isLastDay, keep, load, newGame, nextStep, nextTask, offered, restartDay, save, startDay, taskOf, type as typeLine } from '../game';
   import type { Game } from '../game';
   import Boxes from './Boxes.svelte';
   import Chat from './Chat.svelte';
@@ -8,6 +8,7 @@
   import Cups from './Cups.svelte';
   import Face from './Face.svelte';
   import Output from './Output.svelte';
+  import Rich from './Rich.svelte';
 
   const KEY = 'first-week';
   const read = (): string | null => {
@@ -21,9 +22,15 @@
   let game = $state.raw(load(read()));
   let bar = $state<CommandBar>();
   let go = $state<HTMLButtonElement>();
+  const day = $derived(dayOf(game));
   const task = $derived(taskOf(game));
   const solved = $derived(game.screen === 'solved');
-  const copy = $derived(task.teaches ? (task.solution[0] ?? null) : null);
+  /** While a command is new, it's always on the screen. */
+  const copy = $derived.by(() => {
+    if (!task.teaches || solved) return null;
+    const next = nextStep(game);
+    return typeof next === 'string' ? next : null;
+  });
 
   function change(next: Game): void {
     game = next;
@@ -52,13 +59,13 @@
       <Cups left={game.patience} />
     </header>
     <Chat from={task.from} mood={solved ? 'happy' : 'calm'} text={solved ? task.reply : task.message} bubble={solved ? null : game.said} goal={task.goal} lesson={solved ? task.lesson : null} onfix={(line) => bar?.fill(line)} />
-    <Boxes repo={game.repo} looked={game.shown?.command === 'status'} beat={game.beat} />
-    <Output shown={game.shown} {copy} {solved} />
+    <Boxes repo={game.repo} looked={game.shown?.command === 'status'} beat={game.beat} onkeep={(choice) => change(keep(game, choice))} />
+    <Output shown={game.shown} {copy} {solved} onhint={() => change(hint(game))} />
     {#if solved}
       <div class="next"><button type="button" class="main" bind:this={go} onclick={() => change(nextTask(game))}>{game.step + 1 < day.steps.length ? 'Next task' : 'Finish'}</button></div>
     {:else}
-      {#key `${game.turn}-${game.step}`}
-        <CommandBar bind:this={bar} repo={game.repo} commands={known(game)} note={task.note ?? 'Save my work'} {copy} onrun={(line) => change(typeLine(game, line))} onhint={() => change(hint(game))} />
+      {#key `${game.day}-${game.turn}-${game.step}`}
+        <CommandBar bind:this={bar} repo={game.repo} commands={offered(game)} note={task.note ?? 'Save my work'} branch={task.branch ?? null} {copy} onrun={(line) => change(typeLine(game, line))} />
       {/key}
     {/if}
   </main>
@@ -73,12 +80,17 @@
       <Face who="maya" mood="worried" size={110} />
       <h1>Out of coffee</h1>
       <p>"I need sleep, and so do you. Let's try this day again tomorrow."</p>
-      <button type="button" class="main" bind:this={go} onclick={() => change(restartDay(game))}>Start Day 1 again</button>
+      <button type="button" class="main" bind:this={go} onclick={() => change(restartDay(game))}>Start {day.name} again</button>
     {:else}
       <Face who="maya" mood="happy" size={110} />
-      <h1>You can save your work</h1>
-      <p>You used <code>git init</code>, <code>git status</code>, <code>git add</code> and <code>git commit</code>.</p>
-      <button type="button" class="main" bind:this={go} onclick={() => change(restartDay(game))}>Play it again</button>
+      <h1>{day.name} is done</h1>
+      <p><Rich text={day.summary} /></p>
+      {#if isLastDay(game)}
+        <button type="button" class="main" bind:this={go} onclick={() => change(restartDay(game))}>Play {day.name} again</button>
+        <button type="button" onclick={() => change({ ...restartDay(game, 0), skills: newGame().skills })}>Start over from Day 1</button>
+      {:else}
+        <button type="button" class="main" bind:this={go} onclick={() => change(startDay(game, game.day + 1))}>Start Day {game.day + 2}</button>
+      {/if}
     {/if}
   </main>
 {/if}
@@ -100,6 +112,7 @@
   }
   header h1 {
     font-size: 20px;
+    white-space: nowrap;
   }
   .steps {
     flex: 1;
@@ -164,8 +177,8 @@
   }
   @media (max-width: 700px) {
     .desk {
-      gap: 7px;
-      padding: 6px 10px 8px;
+      gap: 5px;
+      padding: 5px 10px;
     }
     header {
       gap: 8px;
@@ -174,12 +187,18 @@
       font-size: 16px;
     }
     .steps {
-      gap: 3px;
+      gap: 2px;
     }
     .steps span {
-      width: 9px;
-      height: 9px;
+      width: 8px;
+      height: 8px;
       border-width: 1.5px;
+    }
+    .next {
+      min-height: 0;
+    }
+    .next button {
+      min-height: 48px;
     }
     .about {
       display: none;

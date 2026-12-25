@@ -23,7 +23,7 @@ export class RealGit {
     return { ok: status === 0, output: stdout + stderr };
   }
 
-  read(): { folder: Files; staged: Files; saved: Files; messages: string[]; branch: string } {
+  read(): { folder: Files; staged: Files; saved: Files; messages: string[]; branch: string; branches: string[] } {
     const names = readdirSync(this.folder).filter((name) => name !== '.git');
     const show = (at: string, list: string): Files => Object.fromEntries(this.type(list).output.split('\n').filter(Boolean).map((name) => [name, this.type(`git show ${at}:${name}`).output]));
     const born = this.type('git rev-parse --verify HEAD').ok;
@@ -31,8 +31,9 @@ export class RealGit {
       folder: Object.fromEntries(names.sort().map((name) => [name, readFileSync(join(this.folder, name), 'utf8')])),
       staged: show('', 'git ls-files'),
       saved: born ? show('HEAD', 'git ls-tree --name-only HEAD') : {},
-      messages: born ? this.type('git log --reverse --format=%s').output.trim().split('\n') : [],
+      messages: born ? this.type('git log --reverse --topo-order --format=%s').output.trim().split('\n') : [],
       branch: this.type('git symbolic-ref --short HEAD').output.trim(),
+      branches: this.type('git for-each-ref refs/heads --format="%(refname:short): %(subject)"').output.split('\n').filter(Boolean),
     };
   }
 

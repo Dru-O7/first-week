@@ -1,26 +1,32 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { folderChanges, stagedChanges } from '../git/index';
-  import type { Command, Repo } from '../git/index';
+  import type { Repo } from '../git/index';
+  import { WORDS } from '../tasks';
+  import type { Skill } from '../tasks';
 
-  let { repo, commands, note, copy, onrun, onhint }: { repo: Repo; commands: readonly Command[]; note: string; copy: string | null; onrun: (line: string) => void; onhint: () => void } = $props();
+  let { repo, commands, note, branch, copy, onrun }: { repo: Repo; commands: readonly Skill[]; note: string; branch: string | null; copy: string | null; onrun: (line: string) => void } = $props();
 
   let text = $state('');
   let input = $state<HTMLInputElement>();
 
-  const WORDS: Record<Command, string> = { init: 'git init', status: 'git status', add: 'git add', commit: 'git commit -m', diff: 'git diff', log: 'git log', restore: 'git restore' };
-
   /** What can come next: first a command, then what belongs to it. */
   const next = $derived.by((): readonly string[] => {
     const typed = text.trim();
-    if (typed === '') return [...commands].reverse().map((command) => WORDS[command]); // newest first, so it's never off a phone's screen
+    if (typed === '') return commands.flatMap((skill) => (skill === 'conflict' ? [] : WORDS[skill]));
     if (typed === 'git commit') return ['-m'];
     if (typed === 'git commit -m') return [`"${note}"`];
+    const others = Object.keys(repo.branches).filter((name) => name !== repo.head);
+    if (typed === 'git switch -c') return branch === null ? [] : [branch];
+    if (typed === 'git switch') return others;
+    if (typed === 'git merge') return repo.merging ? ['--abort'] : others;
     const files = /^git (add|restore|diff)\b(.*)$/.exec(typed);
     if (!files) return [];
     const used = (files[2] ?? '').split(/\s+/);
     if (used.includes('.')) return [];
-    const names = [...new Set([...folderChanges(repo), ...stagedChanges(repo)].map(({ name }) => name))].filter((name) => !used.includes(name));
+    const [loose, staged] = [folderChanges(repo), stagedChanges(repo)];
+    const fitting = files[1] === 'add' ? loose : files[1] === 'diff' ? loose.filter(({ kind }) => kind !== 'new') : used.includes('--staged') ? staged : loose.filter(({ kind }) => kind !== 'new');
+    const names = [...new Set([...(files[1] === 'add' ? (repo.merging?.open ?? []) : []), ...fitting.map(({ name }) => name)])].filter((name) => !used.includes(name));
     return files[1] === 'add' && files[2] === '' ? [...names, '.'] : names;
   });
 
@@ -49,10 +55,9 @@
   </form>
   <div class="row">
     <div class="words" role="group" aria-label="Words to tap">
-      {#each next as word (word)}<button type="button" onclick={() => tap(word)}>{word}</button>{/each}
+      {#each next as word (word)}<button type="button" aria-label={word} onclick={() => tap(word)}>{#if word.startsWith('git ')}<span class="git">{'git '}</span>{word.slice(4)}{:else}{word}{/if}</button>{/each}
     </div>
     {#if text !== ''}<button type="button" class="side" onclick={() => (text = '')}>Clear</button>{/if}
-    <button type="button" class="side hint" onclick={onhint}>Hint</button>
   </div>
 </section>
 
@@ -118,18 +123,14 @@
   .words button {
     font-family: var(--mono);
     font-size: 16px;
+    white-space: pre;
   }
   .side {
     flex: none;
   }
-  .hint {
-    border-color: #d9a400;
-    background: #ffe9a8;
-    font-weight: 700;
-  }
   @media (max-width: 700px) {
     section {
-      gap: 6px;
+      gap: 5px;
     }
     label {
       gap: 6px;
@@ -145,6 +146,10 @@
     }
     .row {
       gap: 6px;
+    }
+    /* The command box shows the whole command. Here every letter counts. */
+    .git {
+      display: none;
     }
     .words {
       flex-wrap: nowrap;

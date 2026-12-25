@@ -4,7 +4,7 @@ A small, funny browser game that teaches Git and GitHub to people who have never
 
 Everything runs in the browser. There is no server, no account and no tracking.
 
-**Done so far:** Day 1, tasks 1 to 5. The full plan is in [prd.md](prd.md).
+**Done so far:** Day 1 (saving, looking back, undoing) and Day 2 (branches, merging, a conflict). The full plan is in [prd.md](prd.md).
 
 ## Run it
 
@@ -19,7 +19,7 @@ npm run dev
 
 | Command | What it does |
 |---|---|
-| `npm test` | Tests the rules, and compares the pretend Git with real Git. Needs `git` on your path |
+| `npm test` | Tests the rules, and plays random sessions in the pretend Git and in real Git to compare every answer. Needs `git` on your path |
 | `npm run build` | Checks types, then builds static files into `dist/` |
 | `npm run test:e2e` | Plays the built game in Chromium, by typing and by tapping. Run `npx playwright install chromium` once first |
 
@@ -30,5 +30,5 @@ npm run dev
 | `src/git/` | A small Git simulator made of pure functions |
 | `src/tasks.ts` | Every task: who asks, the goal, the start, the solution and the replies |
 | `src/plan.ts` | Finds the shortest way to a goal, for hints and patience |
-| `src/game.ts` | The day, patience, practice tasks and saving |
+| `src/game.ts` | The days, patience, practice tasks and saving |
 | `src/ui/` | Svelte components |

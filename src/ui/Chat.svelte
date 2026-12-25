@@ -17,7 +17,7 @@
     <div class="bubble">
       <p class="who"><b>{NAMES[shown.who]}</b> <span>{JOBS[shown.who]}</span></p>
       <p aria-live="polite">
-        <Rich text={shown.text} />
+        <Rich text={shown.text} /> 
         {#if shown.fix}<button type="button" class="fix" onclick={() => onfix(shown.fix ?? '')}><span class="hidden">Use </span><code>{shown.fix}</code></button>{/if}
       </p>
     </div>
@@ -123,7 +123,7 @@
       font-size: 14px;
     }
     section {
-      gap: 6px 8px;
+      gap: 5px 8px;
     }
     .face :global(svg) {
       width: 48px;
@@ -139,8 +139,8 @@
       font-size: 13px;
     }
     .goal {
-      gap: 8px;
-      padding: 6px 10px;
+      display: block;
+      padding: 4px 10px;
       font-size: 16px;
       line-height: 1.3;
     }
