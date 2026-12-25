@@ -14,6 +14,7 @@
 <Sheet title="Cheat sheet" {onclose}>
   <div class="top">
     {#if groups.length === 0}<p>Nothing here yet. Every command you learn gets a line on this page.</p>{:else}<p>Change the <mark>yellow parts</mark> to your own names.</p>{/if}
+    <a href="./commands.html">More commands, in pictures</a>
     {#if onlist}<button type="button" class="main" onclick={onlist}>Checklist for your own project</button>{/if}
   </div>
   {#if groups.length > 0}
@@ -50,7 +51,17 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 8px 16px;
+  }
+  .top p {
+    flex: 1 1 auto;
+  }
+  .top a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    color: #1c4aa6;
+    font-weight: 700;
   }
   .groups {
     display: grid;
@@ -108,6 +119,7 @@
     dt :global(code) {
       font-size: 11px;
     }
+    a,
     button {
       display: none;
     }

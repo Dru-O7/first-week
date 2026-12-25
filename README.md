@@ -6,6 +6,8 @@ You're the new hire at a tiny startup that makes a plant-watering app. Your cowo
 
 **[Play it in your browser](https://dru-o7.github.io/first-week/)**, on a laptop or a phone.
 
+Already know the basics, or only need to look something up? **[See Git commands in pictures](https://dru-o7.github.io/first-week/commands.html)**, from basic to expert, with what your project looks like before and after.
+
 ## What you learn
 
 | Day | You learn to | With |
@@ -48,7 +50,7 @@ Every change to `main` goes online by itself once the tests pass, through GitHub
 | `npm run build` | Checks the types, then builds the game into `dist/` |
 | `npm run test:e2e` | Plays the built game in a browser, by typing and by tapping. Run `npm run build` first, and `npx playwright install chromium` once |
 
-The pretend Git must never teach something false. That's why the tests run every task's solution, the checklist and hundreds of random commands in real Git too, always in temporary folders.
+The game must never teach something false. That's why the tests run every task's solution, the checklist, every command on the picture page and hundreds of random commands in real Git too, always in temporary folders.
 
 | Path | What it holds |
 |---|---|
@@ -56,6 +58,7 @@ The pretend Git must never teach something false. That's why the tests run every
 | `src/github/` | The practice GitHub: repositories, issues and pull requests |
 | `src/tasks.ts` | Every task: who asks, the goal, the start, the solution and the replies |
 | `src/sheet.ts` | The cheat sheet and the checklist |
+| `src/guide/` | The page with commands in pictures. The commands are in `commands.ts` |
 | `src/plan.ts` | Finds the shortest way to a goal, for hints and patience |
 | `src/game.ts` | The days, patience, practice tasks and saving |
 | `src/ui/` | The screens, in Svelte. The practice GitHub page is in `src/ui/page/` |

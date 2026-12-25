@@ -135,6 +135,7 @@
       <h1>First Week</h1>
       <p>You're the new hire at a tiny startup. Our app reminds people to water their plants.</p>
       <button type="button" class="main" bind:this={go} onclick={() => change(startDay(game))}>Start Day 1</button>
+      <a href="./commands.html">Git commands in pictures</a>
     {:else if game.screen === 'day-intro'}
       <Face who="priya" mood="happy" size={110} />
       <h1>{day.name}: {day.about}</h1>
@@ -249,6 +250,14 @@
     min-height: 48px;
     padding: 0 16px;
     font-size: 18px;
+  }
+  .card a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    color: #1c4aa6;
+    font-size: 18px;
+    font-weight: 700;
   }
   .corner {
     position: absolute;

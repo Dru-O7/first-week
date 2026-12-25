@@ -393,6 +393,42 @@ test('sound: a note with each command, and silence after switching it off', asyn
   expect(await notes()).toBe(0);
 });
 
+test('commands in pictures: search, play, copy, and back to the game', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const problems: string[] = [];
+  page.on('pageerror', (error) => problems.push(error.message));
+  page.on('request', (request) => {
+    if (new URL(request.url()).hostname !== 'localhost') problems.push(request.url());
+  });
+  await page.goto('/');
+  await fits(page);
+  await page.getByRole('link', { name: 'Git commands in pictures' }).click();
+  await expect(page.getByRole('heading', { name: 'Git commands in pictures' })).toBeVisible();
+  for (const level of ['Basic', 'Intermediate', 'Expert']) await expect(page.getByRole('heading', { name: level, exact: true })).toBeVisible();
+  const [wide, small] = await page.evaluate(() => [document.documentElement.scrollWidth - innerWidth, [...document.querySelectorAll('button, header a')].filter((one) => one.getBoundingClientRect().height < 43.5).length]);
+  expect([wide, small]).toEqual([0, 0]);
+
+  // The level stops below the bar at the top, not behind it.
+  await page.getByRole('link', { name: 'Expert' }).click();
+  await expect(page.getByRole('heading', { name: 'Expert', exact: true })).toBeInViewport();
+  await expect.poll(() => page.evaluate(() => (document.querySelector('#expert h2')?.getBoundingClientRect().top ?? 0) - (document.querySelector('header')?.getBoundingClientRect().bottom ?? 0))).toBeGreaterThanOrEqual(0);
+
+  await page.getByRole('searchbox').fill('fast-forward');
+  await expect(page.getByRole('button', { name: /^Copy / })).toHaveCount(1);
+  await page.getByRole('button', { name: 'Copy git merge search' }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('git merge search');
+  const main = page.locator('#merge-fast .side').nth(1).locator('.tag.on');
+  const end = await main.getAttribute('style');
+  await page.getByRole('button', { name: 'Play git merge search' }).click();
+  await expect(main).not.toHaveAttribute('style', end ?? '');
+  await expect(main).toHaveAttribute('style', end ?? '');
+  await page.getByRole('searchbox').fill('banana');
+  await expect(page.getByText('Nothing here matches "banana".')).toBeVisible();
+  await page.getByRole('link', { name: 'Play First Week' }).click();
+  await expect(page.getByRole('button', { name: 'Start Day 1' })).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
 test('typed text is never treated as HTML', async ({ page }) => {
   await open(page, 0);
   await type(page, '<img src=x onerror=alert(1)>');

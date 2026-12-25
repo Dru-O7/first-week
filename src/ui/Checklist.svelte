@@ -1,24 +1,10 @@
 <script lang="ts">
-  import { CHECKLIST, plainLine } from '../sheet';
-  import Command from './Command.svelte';
+  import { CHECKLIST } from '../sheet';
+  import CopyLine from './CopyLine.svelte';
   import Rich from './Rich.svelte';
   import Sheet from './Sheet.svelte';
 
   let { ticks, ontick, onclose }: { ticks: readonly number[]; ontick: (step: number, done: boolean) => void; onclose: () => void } = $props();
-  let copied = $state<{ line: string; word: string } | null>(null);
-
-  async function copy(line: string, button: HTMLElement): Promise<void> {
-    let word = 'Copied';
-    try {
-      await navigator.clipboard.writeText(plainLine(line));
-    } catch {
-      // Some browsers don't allow it. Then the line gets selected, ready for the player to copy.
-      const code = button.parentElement?.querySelector('code');
-      if (code) getSelection()?.selectAllChildren(code);
-      word = 'Selected';
-    }
-    copied = { line, word };
-  }
 </script>
 
 <Sheet title="Now do it for real" {onclose}>
@@ -30,14 +16,11 @@
         <p><Rich {text} /></p>
         {#if warning}<p class="warning"><b>Careful</b> <Rich text={warning} /></p>{/if}
         {#if links}<p class="links">{#each links as { name, url } (url)}<a href={url} target="_blank" rel="noreferrer">{name}<span class="hidden"> (opens a new tab)</span></a>{/each}</p>{/if}
-        {#each lines as line (line)}
-          <div class="line"><Command {line} /><button type="button" aria-label="Copy {plainLine(line)}" onclick={(event) => void copy(line, event.currentTarget)}>{copied?.line === line ? copied.word : 'Copy'}</button></div>
-        {/each}
+        {#each lines as line (line)}<CopyLine {line} />{/each}
       </li>
     {/each}
   </ol>
   <p class="end" aria-live="polite">{#if ticks.length === CHECKLIST.length}<b>Your project is on GitHub!</b> Maya is telling everyone, including the plants.{/if}</p>
-  <p class="hidden" aria-live="polite">{copied?.word ?? ''}</p>
 </Sheet>
 
 <style>
@@ -112,21 +95,6 @@
     background: var(--folder-pale);
     color: #1c4aa6;
     font-weight: 700;
-  }
-  .line {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 4px 4px 4px 10px;
-    border-radius: 12px;
-    background: #f3ead9;
-  }
-  .line button {
-    flex: none;
-    min-width: 88px;
-    padding: 0 8px;
-    font-size: 15px;
   }
   .end:empty {
     display: none;
