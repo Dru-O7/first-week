@@ -1,7 +1,7 @@
 import { editFiles, executeWords } from '../engine/index';
 import type { Path } from '../engine/index';
 import { enemyDef, startFight } from './fight';
-import { clearRoom, deckOf, keepLines, lay, openPaths, relicPath, relicsOf, starsOf } from './map';
+import { clearRoom, deckOf, keepLines, lay, openPaths, relicPath, relicsOf, rivalPushes, starsOf } from './map';
 import { REWARD_FILES } from './modes';
 import { planAct } from './plan';
 import { puzzleDef, startPuzzle } from './puzzle';
@@ -65,11 +65,27 @@ export function meetEnemy(content: Content, core: RunCore, enemy: EnemyId): Step
   return beginFight(content, core, enemy);
 }
 
+const notOwned = (content: Content, core: RunCore): readonly DeckFile[] => {
+  const owned = deckOf(core.map).map(({ path }) => path);
+  return content.drafts.filter(({ path, stars }) => stars <= core.start.stars && !owned.includes(path)).map(({ path, line }) => ({ path, line }));
+};
+
+/** Where rivals are about, one of them has pushed to `origin` before the player's first camp of the act. */
+function enterCamp(content: Content, core: RunCore, room: Room): Step {
+  const map = clearRoom(core.map, room, 'Reach the camp', 0);
+  const phase = { kind: 'camp', pushed: false } as const;
+  const met = [...map.commits.values()].some(({ author }) => author === 'teammate');
+  if (!content.acts[core.act]?.rival || met) return moved({ ...core, map, phase }, [{ type: 'camp' }]);
+  const [[gift], rewards] = pickSome(core.streams.rewards, notOwned(content, core), 1);
+  const shared = gift ? rivalPushes(map, gift) : map;
+  return moved({ ...core, map: shared, phase, streams: { ...core.streams, rewards } }, [{ type: 'camp' }]);
+}
+
 export function enterRoom(content: Content, before: RunCore, room: Room): Step {
   const core = { ...before, room };
   switch (room.kind) {
     case 'camp':
-      return moved({ ...core, map: clearRoom(core.map, room, 'Reach the camp', 0), phase: { kind: 'camp', pushed: false } }, [{ type: 'camp' }]);
+      return enterCamp(content, core, room);
     case 'chest':
       return offerRelic(content, core);
     case 'incident':
@@ -113,9 +129,7 @@ function offer(content: Content, core: RunCore, files: readonly DeckFile[], rewa
 }
 
 function offerFiles(content: Content, core: RunCore): Step {
-  const owned = deckOf(core.map).map(({ path }) => path);
-  const open = content.drafts.filter(({ path, stars }) => stars <= core.start.stars && !owned.includes(path));
-  const [files, rewards] = pickSome(core.streams.rewards, open, REWARD_FILES);
+  const [files, rewards] = pickSome(core.streams.rewards, notOwned(content, core), REWARD_FILES);
   return offer(content, core, files, rewards);
 }
 
@@ -143,10 +157,10 @@ function winBoss(content: Content, core: RunCore): Step {
   const saved = clearRoom(core.map, core.room, messageFor(content, core.room), STARS.boss);
   const map = executeWords(saved, ['git', 'push']).repo;
   const stars = starsOf(map).pushed - starsOf(core.map).pushed;
-  const won: RunCore = { ...core, map, cleared: core.cleared + 1, focus: core.focus + 1 };
+  const won: RunCore = { ...core, map, cleared: core.cleared + 1, focus: core.focus + (content.acts[core.act]?.focus ?? 0) };
   const banked: GameEvent = { type: 'banked', stars };
   const next = content.acts[core.act + 1];
-  if (!next) return moved({ ...won, phase: { kind: 'cleared' } }, [banked, { type: 'cleared' }]);
+  if (!next) return moved({ ...won, phase: { kind: 'release' } }, [banked, { type: 'release' }]);
   const act = core.act + 1;
   const past = [...core.past, ...core.plan.flat().map(({ branch }) => branch)];
   const [plan, stream] = planAct(content, next, core.streams.map, past);

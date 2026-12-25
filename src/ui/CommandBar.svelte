@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { App, AppView } from '../app/index';
-  import { suggestMessage } from '../app/index';
+  import { extrasFor, startersFor } from './starters';
   import { ui } from './ui.svelte';
 
   let { app, view, text = $bindable() }: { app: App; view: AppView; text: string } = $props();
@@ -18,40 +18,8 @@
   const withFiles = $derived(inFight || run?.phase === 'puzzle');
   const over = $derived(view.run !== null && view.run.ending !== null);
 
-  interface Starter {
-    readonly label: string;
-    readonly text: string;
-  }
-  const starters = $derived.by((): readonly Starter[] => {
-    if (view.screen === 'title' || over) return [];
-    const same = (line: string): Starter => ({ label: line, text: line });
-    if (run?.offers.length) return [...run.offers.map(({ path }) => same(`git add ${path}`)), same('skip')];
-    if (run?.camp) return run.camp.pushed ? [same('rest'), { label: 'edit', text: 'edit ' }, { label: 'git rm', text: 'git rm ' }] : [same('git push')];
-    if (run?.scene.kind === 'path') return run.scene.doors.map((door) => same(`git switch ${door.branch}`));
-    if (run && run.paused !== null && run.paused !== 'stash') return [{ label: 'git add', text: 'git add ' }, same('git commit --no-edit'), same(`git ${run.paused} --abort`), same('git status')];
-    const branching = run !== null && run.act > 1 ? [{ label: 'git switch', text: 'git switch ' }, { label: 'git merge', text: 'git merge ' }, same('git stash')] : [];
-    return [
-      { label: 'git add', text: 'git add ' },
-      { label: 'git commit', text: `git commit -m "${suggestMessage(view.log.length)}"` },
-      ...branching,
-      { label: 'git diff', text: 'git diff' },
-      { label: 'git status', text: 'git status' },
-    ];
-  });
-  const extras: readonly Starter[] = [
-    { label: 'git restore', text: 'git restore ' },
-    { label: 'git restore --staged', text: 'git restore --staged ' },
-    { label: 'git clean', text: 'git clean -f' },
-    { label: 'git revert', text: 'git revert HEAD' },
-    { label: 'git commit -am', text: 'git commit -am "fix"' },
-    { label: 'git log', text: 'git log --oneline' },
-    { label: 'git switch', text: 'git switch ' },
-    { label: 'git merge', text: 'git merge ' },
-    { label: 'git reset', text: 'git reset ' },
-    { label: 'git stash', text: 'git stash' },
-    { label: 'git stash pop', text: 'git stash pop' },
-    { label: 'git commit --amend', text: 'git commit --amend --no-edit' },
-  ];
+  const starters = $derived(run === null || view.screen === 'title' || over ? [] : startersFor(run, view.log.length));
+  const extras = $derived(extrasFor(run?.act ?? 1));
 
   /** With a mouse or keyboard the cursor goes back to the box. On touch that would open the keyboard. */
   function refocus(): void {

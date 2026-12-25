@@ -4,7 +4,7 @@
   import Sprite from './Sprite.svelte';
   import { isSprite } from './sprites';
   let { ending, onagain }: { ending: Ending; onagain: () => void } = $props();
-  const title = $derived({ won: `Act ${ending.act} cleared`, lost: 'You fell', practised: "You're ready" }[ending.kind]);
+  const title = $derived({ won: `${ending.release?.tag ?? 'Your run'} is out`, lost: 'You fell', practised: "You're ready" }[ending.kind]);
 </script>
 
 <section>
@@ -20,6 +20,7 @@
   {#if ending.commits.length > 0}
     <h2>Your run, as Git would log it</h2>
     <ol>
+      {#if ending.release}<li><span class="id">{ending.release.id} (tag: {ending.release.tag})</span> {ending.release.message}</li>{/if}
       {#each [...ending.commits].reverse() as commit (commit.id + commit.enemy)}
         <li><span class="id">{commit.id}</span> {commit.message} <span class="who">({commit.enemy})</span></li>
       {/each}

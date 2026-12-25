@@ -35,8 +35,16 @@
     return refLabel(node).length * (atStart(node) ? 8.4 : 4.2) - (atStart(node) ? 18 : 0);
   }
 
+  /** Where a label starts, next to its commit. HEAD's moves over when the one before it needs the room. */
+  function labelX(node: GraphNode): number {
+    if (node.column === hidden) return -18;
+    if (!atStart(node)) return 0;
+    const before = nodes.find((other) => other.column === node.column - 1 && other.lane === node.lane);
+    return Math.max(-8, before ? labelEnd(before) + 10 - stepX : -8);
+  }
+
   const ground = $derived(16 * zoom + (narrow ? (group ? 52 : 36) : 44)); // where main runs, leaving room for the hero above it
-  const right = $derived(scene.kind === 'path' && scene.doors.length > 0 ? (narrow ? 250 : 330) : scene.kind === 'fight' ? (crowd ? crowdGap + 16 * zoom + 66 : narrow ? 74 : 40 * zoom) : 60);
+  const right = $derived(scene.kind === 'path' && scene.doors.length > 0 ? (narrow ? 250 : 330) : scene.kind === 'fight' ? (crowd ? crowdGap + 16 * zoom + 66 : narrow ? 74 : 40 * zoom) : Math.max(60, head ? labelEnd(head) + 12 : 0));
 
   // Only the newest commits fit. The rest are off to the left, behind a dashed line.
   const columns = $derived(Math.max(2, Math.floor((width - 34 - right) / stepX) + 1));
@@ -70,7 +78,9 @@
           const total = (type: 'hit' | 'healed'): number => now.reduce((sum, event) => sum + (event.type === 'hit' && type === 'hit' ? event.damage : event.type === 'healed' && type === 'healed' ? event.amount : 0), 0);
           const did = (type: string): boolean => now.some((event) => event.type === type);
           const x = crowd ? left + (shownColumns - 1) * stepX + crowdGap : tipX + reach;
-          const y = group ? crowdTop + i * row : tipY - 16 * zoom + 8;
+          // On a phone HEAD's label can reach the enemy in the lane below it, so that one stands a little lower.
+          const below = narrow && crowd && head !== undefined && at?.lane === head.lane + 1 ? 14 : 0;
+          const y = group ? crowdTop + i * row : tipY - 16 * zoom + 8 + below;
           return {
             enemy, x, y,
             path: crowd ? crowdPath(at, tipX, tipY, x, y + 8 * zoom) : `M${tipX} ${tipY}H${x + 16 * zoom}`,
@@ -145,7 +155,7 @@
         <g class={{ drop: landed.some((commit) => commit.id === node.id) }}>
           <rect class={['commit', { enemy: node.byEnemy, head: node.isHead }]} x="-8" y="-8" width="16" height="16" />
           <text class="id" y="26" text-anchor="middle">{node.short}</text>
-          {#if refLabel(node)}<text class={['ref', { here: node.isHead }]} x={node.column === hidden || atStart(node) ? (node.isHead && node.column > hidden ? -8 : -18) : 0} y="43" text-anchor={node.column === hidden || atStart(node) ? 'start' : 'middle'}>{refLabel(node)}</text>{/if}
+          {#if refLabel(node)}<text class={['ref', { here: node.isHead }]} x={labelX(node)} y="43" text-anchor={node.column === hidden || atStart(node) ? 'start' : 'middle'}>{refLabel(node)}</text>{/if}
         </g>
       </g>
     {/each}

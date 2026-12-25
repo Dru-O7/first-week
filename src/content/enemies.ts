@@ -1,4 +1,4 @@
-import type { Content, DeckFile, EnemyDef } from '../game/index';
+import type { Content, DeckFile, EnemyDef, Move } from '../game/index';
 import { DRAFTS } from './drafts';
 import { PUZZLES } from './puzzles';
 import { RELICS } from './relics';
@@ -190,8 +190,113 @@ const hydra: EnemyDef = {
   needs: ['merge', 'amend'],
 };
 
+// ---- Act 3 ----
+
+const magpie: EnemyDef = {
+  id: 'magpie',
+  name: 'Magpie',
+  hp: 85,
+  armour: 0,
+  stands: MAIN,
+  prompt: 'magpie',
+  moves: [{ kind: 'strike', amount: 16 }],
+  branches: [
+    {
+      name: 'nest',
+      commits: [
+        { path: 'shiny.bug', line: 'hurt 4', message: 'shiny thing' },
+        { path: 'fire/stolen', line: 'burn 20', message: 'borrowed fire' },
+        { path: 'button.bug', line: 'hurt 4', message: 'another shiny thing' },
+      ],
+    },
+  ],
+  rule: 'Its loot lies on the branch `nest`: one good commit between two bugs.',
+  rooms: ['magpie-tree', 'magpie-roof', 'magpie-mast', 'magpie-spire'],
+  lair: 'magpie-hoard',
+  needs: ['pick'],
+};
+
+const tide: EnemyDef = {
+  id: 'tide',
+  name: 'Tide Caller',
+  hp: 160,
+  armour: 0,
+  stands: MAIN,
+  prompt: 'tide',
+  moves: [{ kind: 'strike', amount: 16 }],
+  mate: { path: 'tide/wave', line: 'burn 15', message: 'wave' },
+  rule: 'A teammate is helping. After every turn they push a commit to `origin`.',
+  rooms: ['flooded-pier', 'flooded-hall', 'flooded-lock', 'flooded-mill'],
+  lair: 'drowned-court',
+  needs: ['fetch', 'pull'],
+};
+
+const spaghetti: EnemyDef = {
+  id: 'spaghetti',
+  name: 'Spaghetti Beast',
+  hp: 70,
+  armour: 0,
+  stands: MAIN,
+  start: 'feature',
+  locked: true,
+  knots: 8,
+  prompt: 'beast',
+  moves: [{ kind: 'strike', amount: 14 }],
+  always: { kind: 'tangle', path: 'pasta/noodle', line: 'knot', message: 'more pasta' },
+  rule: '`main` is protected. Every merge commit that joins it gives the Beast 8 armour.',
+  rooms: ['tangled-kitchen', 'tangled-pantry', 'tangled-larder', 'tangled-oven'],
+  lair: 'tangled-throne',
+  needs: ['merge', 'rebase'],
+};
+
+const pruner: EnemyDef = {
+  id: 'pruner',
+  name: 'Branch Reaper',
+  hp: 110,
+  armour: 0,
+  stands: MAIN,
+  prompt: 'reaper',
+  opens: [{ kind: 'git', command: 'git branch -D storm' }],
+  moves: [{ kind: 'strike', amount: 20 }],
+  branches: [
+    {
+      name: 'storm',
+      commits: [
+        { path: 'storm/gale', line: 'burn 12', message: 'gale' },
+        { path: 'storm/bolt', line: 'burn 14', message: 'bolt' },
+        { path: 'storm/thunder', line: 'burn 16', message: 'thunder' },
+      ],
+    },
+  ],
+  rule: 'The branch `storm` holds three strong commits, and he is about to delete it.',
+  rooms: ['pruned-orchard', 'pruned-garden', 'pruned-hedge', 'pruned-vineyard'],
+  lair: 'clipped-grove',
+  needs: ['reflog'],
+};
+
+const DETACH: Move = { kind: 'git', command: 'git checkout --detach' };
+const REWIND: Move = { kind: 'git', command: 'git reset --hard HEAD~2' };
+
+const king: EnemyDef = {
+  id: 'king',
+  name: 'Headless King',
+  hp: 200,
+  armour: 0,
+  stands: MAIN,
+  prompt: 'king',
+  moves: [DETACH, { kind: 'strike', amount: 24 }],
+  later: [
+    { below: 100, moves: [REWIND, { kind: 'strike', amount: 28 }] },
+    { below: 45, moves: [DETACH, REWIND, { kind: 'strike', amount: 28 }] },
+  ],
+  rule: 'He has three phases. From 100 HP down he also rewinds whatever branch you stand on.',
+  rooms: ['throne-of-main'],
+  lair: 'throne-of-origin',
+  needs: ['rescue', 'rewind'],
+};
+
 export const CONTENT: Content = {
-  enemies: { slime, gremlin, imp, mimic, monolith, bats, reaper, saboteur, knight, hydra },
+  enemies: { slime, gremlin, imp, mimic, monolith, bats, reaper, saboteur, knight, hydra, magpie, tide, spaghetti, pruner, king },
   firstEnemy: 'slime',
   acts: [
     {
@@ -199,6 +304,8 @@ export const CONTENT: Content = {
       enemies: ['gremlin', 'imp', 'mimic'],
       opener: 'gremlin',
       boss: 'monolith',
+      focus: 1,
+      rival: false,
       incidents: ['secret', 'release'],
       camps: ['quiet-camp', 'warm-camp', 'hidden-camp'],
       campFirst: false,
@@ -210,11 +317,26 @@ export const CONTENT: Content = {
       enemies: ['bats', 'reaper', 'saboteur', 'knight'],
       opener: 'bats',
       boss: 'hydra',
+      focus: 0,
+      rival: false,
       incidents: ['wrong-branch', 'interrupted', 'truths'],
       camps: ['mossy-camp', 'hollow-camp', 'forked-camp'],
       campFirst: true,
       lastCamp: 'lakeside-camp',
       chests: ['root-cellar', 'amber-vault'],
+    },
+    {
+      name: 'the Remote',
+      enemies: ['magpie', 'tide', 'spaghetti', 'pruner'],
+      opener: 'magpie',
+      boss: 'king',
+      focus: 0,
+      rival: true,
+      incidents: ['lost'],
+      camps: ['harbour-camp', 'signal-camp', 'beacon-camp'],
+      campFirst: true,
+      lastCamp: 'castle-camp',
+      chests: ['sunken-chest', 'mail-room'],
     },
   ],
   deck,

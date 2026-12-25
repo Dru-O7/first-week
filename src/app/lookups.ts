@@ -46,6 +46,15 @@ const recentCommits = (run: RunState): readonly string[] => {
   const repo = repoOf(run);
   return ['HEAD', ...reachable(repo, headId(repo)).map(({ id }) => id).reverse().slice(0, 8)];
 };
+/** Everything with a name, `origin`'s branches included. */
+const otherTips = (run: RunState): readonly string[] => [...otherBranches(run), ...[...repoOf(run).tracking.keys()].map((name) => `origin/${name}`)];
+/** Commits that HEAD doesn't have yet, newest first. */
+const elsewhere = (run: RunState): readonly string[] => {
+  const repo = repoOf(run);
+  const mine = new Set(reachable(repo, headId(repo)).map(({ id }) => id));
+  return reachable(repo, ...repo.branches.values(), ...repo.tracking.values()).map(({ id }) => id).filter((id) => !mine.has(id)).reverse().slice(0, 8);
+};
+const past = (run: RunState): readonly string[] => ['HEAD~1', ...repoOf(run).reflog.slice(1, 5).map((_, i) => `HEAD@{${i + 1}}`)];
 
 const ARGUMENTS: Readonly<Record<string, Candidates>> = {
   add: (run) => (run.phase.kind === 'reward' ? run.phase.paths : ['.', ...withFolders(changed(run).loose)]),
@@ -60,9 +69,13 @@ const ARGUMENTS: Readonly<Record<string, Candidates>> = {
   switch: (run) => [...otherBranches(run), '-c', '-'],
   checkout: (run) => [...otherBranches(run), '--ours', '--theirs', ...changed(run).loose],
   stash: (run) => (repoOf(run).stash.length > 0 ? ['pop', 'list', 'drop', 'push'] : ['push', 'list']),
-  merge: (run) => (repoOf(run).inProgress ? ['--abort', '--continue'] : otherBranches(run)),
+  merge: (run) => (repoOf(run).inProgress ? ['--abort', '--continue'] : otherTips(run)),
   revert: (run) => (repoOf(run).inProgress?.kind === 'revert' ? ['--abort', '--continue'] : recentCommits(run)),
-  reset: () => ['--soft', '--mixed', '--hard', 'HEAD~1'],
+  'cherry-pick': (run) => (repoOf(run).inProgress?.kind === 'cherry-pick' ? ['--abort', '--continue', '--skip'] : elsewhere(run)),
+  rebase: (run) => (repoOf(run).rebase ? ['--continue', '--abort', '--skip'] : otherTips(run)),
+  pull: () => ['--rebase'],
+  tag: () => ['v1.0', '-d'],
+  reset: (run) => ['--soft', '--mixed', '--hard', ...past(run)],
 };
 
 export interface Completion {

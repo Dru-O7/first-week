@@ -18,6 +18,7 @@ function rejected(repo: Repo, name: string, reason: string): ExecResult {
 
 function pushBranch(repo: Repo, origin: NonNullable<Repo['origin']>, name: string): ExecResult {
   const mine = repo.branches.get(name);
+  if (mine === undefined && repo.tags.has(name)) return fail(repo, { kind: 'usage', command: 'push' }, 'This dungeon pushes branches. Tags stay here.');
   if (mine === undefined) {
     return fail(repo, { kind: 'bad-revision', name }, `error: src refspec ${name} does not match any`, "error: failed to push some refs to 'origin'");
   }

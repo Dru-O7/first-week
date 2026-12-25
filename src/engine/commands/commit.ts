@@ -4,7 +4,7 @@ import { commitById, currentBranch, headCommit, headId, moveHead, storeCommit } 
 import { record } from '../rerere';
 import { done, fail } from '../result';
 import { EMPTY_TREE, allPaths, conflictsOf, sameTree, statusOf, trackedPaths, withFiles } from '../trees';
-import type { Commit, ExecResult, Repo, Tree } from '../types';
+import type { Author, Commit, ExecResult, Repo, Tree } from '../types';
 import { badOption, badPathspec, stage, subject } from './shared';
 import type { Command } from './shared';
 import { bringBack } from './stash';
@@ -25,15 +25,19 @@ function unmergedRefusal(repo: Repo): ExecResult {
   );
 }
 
+/** Git finishes a merge or a cherry-pick with the next commit, so it has to be a whole new one. */
+function holdsCommit({ inProgress }: Repo): 'merge' | 'cherry-pick' | null {
+  return inProgress?.kind === 'merge' || inProgress?.kind === 'cherry-pick' ? inProgress.kind : null;
+}
+
 function planPaths(repo: Repo, specs: readonly string[], all: boolean): Plan | ExecResult {
   if (all) {
     return fail(repo, { kind: 'usage', command: 'commit' }, `fatal: paths '${specs[0] ?? ''} ...' with -a does not make sense`);
   }
   const match = matchAll(specs, allPaths(repo.index, conflictsOf(repo), headCommit(repo).tree));
   if (!match.ok) return badPathspec(repo, 'commit', match);
-  if (repo.inProgress?.kind === 'merge') {
-    return fail(repo, { kind: 'in-progress', operation: 'merge' }, 'fatal: cannot do a partial commit during a merge.');
-  }
+  const paused = holdsCommit(repo);
+  if (paused) return fail(repo, { kind: 'in-progress', operation: paused }, `fatal: cannot do a partial commit during a ${paused}.`);
   const files = match.paths.map((path) => [path, repo.workingTree.get(path)] as const);
   return { repo: stage(repo, files), tree: withFiles(headCommit(repo).tree, files) };
 }
@@ -44,10 +48,22 @@ function plan(repo: Repo, specs: readonly string[], all: boolean): Plan | ExecRe
   return conflictsOf(next).size > 0 ? unmergedRefusal(repo) : { repo: next, tree: next.index };
 }
 
+export function emptyPick(repo: Repo): ExecResult {
+  return fail(
+    repo,
+    { kind: 'empty-pick' },
+    'The previous cherry-pick is now empty, possibly due to conflict resolution.',
+    "Otherwise, please use 'git cherry-pick --skip'",
+    ...statusLines(repo),
+  );
+}
+
 function nothingToCommit(repo: Repo, amend: boolean): ExecResult {
   if (amend) {
     return fail(repo, { kind: 'amend-empty' }, 'You asked to amend the most recent commit, but doing so would make it empty.');
   }
+  if (repo.inProgress?.kind === 'cherry-pick') return emptyPick(repo);
+  if (repo.rebase) return fail(repo, { kind: 'rebase-goes-on' }, ...statusLines(repo));
   const { unstaged, untracked } = statusOf(repo, headCommit(repo).tree);
   return fail(
     repo,
@@ -80,7 +96,8 @@ export function describeCommit(repo: Repo): readonly string[] {
 
 function reflogAction(repo: Repo, message: string, amend: boolean): string {
   if (amend) return `commit (amend): ${subject(message)}`;
-  return `commit${repo.inProgress?.kind === 'merge' ? ' (merge)' : ''}: ${subject(message)}`;
+  const paused = holdsCommit(repo);
+  return `commit${paused ? ` (${paused})` : ''}: ${subject(message)}`;
 }
 
 /** Committing one path during a conflict is allowed, and leaves the other conflicts where they are. */
@@ -88,8 +105,14 @@ function leftOver({ inProgress }: Repo): Repo['inProgress'] {
   return inProgress && inProgress.conflicts.size > 0 ? { ...inProgress, kind: 'stash', autostash: null } : null;
 }
 
+/** Copying or amending a commit doesn't change who wrote it. */
+function authorOf(repo: Repo, amend: boolean): Author {
+  if (amend) return headCommit(repo).author;
+  return repo.inProgress?.kind === 'cherry-pick' ? commitById(repo, repo.inProgress.other).author : 'player';
+}
+
 function finish({ repo, tree }: Plan, message: string, amend: boolean): ExecResult {
-  const author = amend ? headCommit(repo).author : 'player';
+  const author = authorOf(repo, amend);
   const [stored, id] = storeCommit(repo, { parents: parentsFor(repo, amend), tree, message, author });
   const aside = repo.inProgress?.autostash ?? null;
   const recorded = record({ ...moveHead(stored, id, reflogAction(repo, message, amend)), inProgress: leftOver(repo) });
@@ -108,8 +131,9 @@ export const commit: Command = (repo, words) => {
   if (!options.ok) return badOption(repo, 'commit', options.option, options.missingValue);
   const { flags, values, args, paths } = options.parsed;
   const amend = flags.has('amend');
-  if (amend && repo.inProgress?.kind === 'merge') {
-    return fail(repo, { kind: 'in-progress', operation: 'merge' }, 'fatal: You are in the middle of a merge -- cannot amend.');
+  const paused = holdsCommit(repo);
+  if (amend && paused) {
+    return fail(repo, { kind: 'in-progress', operation: paused }, `fatal: You are in the middle of a ${paused} -- cannot amend.`);
   }
   const planned = plan(repo, [...args, ...(paths ?? [])], flags.has('all'));
   if ('ok' in planned) return planned;

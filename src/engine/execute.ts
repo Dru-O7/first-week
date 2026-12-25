@@ -1,12 +1,16 @@
 import { commit } from './commands/commit';
 import { add, clean, restore, rm } from './commands/files';
 import { diff, init, log, reflog, show } from './commands/look';
-import { merge, revert } from './commands/merge';
+import { merge } from './commands/merge';
 import { branch, checkout, reset, switchTo } from './commands/move';
+import { cherryPick, revert } from './commands/pick';
+import { fetch, pull } from './commands/pull';
 import { push } from './commands/push';
+import { rebase } from './commands/rebase';
 import { stash } from './commands/stash';
 import type { Command } from './commands/shared';
 import { status } from './commands/status';
+import { tag } from './commands/tag';
 import { closest } from './closest';
 import { done, fail } from './result';
 import { tokenize } from './tokenize';
@@ -14,15 +18,16 @@ import type { ExecResult, Repo } from './types';
 
 const COMMANDS: Readonly<Record<string, Command>> = {
   init, status, add, restore, rm, clean, commit, log, diff, show, branch, switch: switchTo, checkout, merge, revert, reset, reflog, push, stash,
+  'cherry-pick': cherryPick, rebase, fetch, pull, tag,
 };
 
 export const COMMAND_NAMES: readonly string[] = Object.keys(COMMANDS);
 
 const REAL_BUT_UNUSED = new Set(
-  `am apply archive bisect blame bundle cat-file cherry cherry-pick citool clone config describe difftool fetch
+  `am apply archive bisect blame bundle cat-file cherry citool clone config describe difftool
   filter-branch format-patch fsck gc grep gui help hook ls-files ls-remote ls-tree maintenance mergetool mv notes
-  pull range-diff rebase remote replace request-pull rerere rev-list rev-parse send-email shortlog sparse-checkout
-  submodule tag verify-commit whatchanged worktree`.split(/\s+/),
+  range-diff remote replace request-pull rerere rev-list rev-parse send-email shortlog sparse-checkout
+  submodule verify-commit whatchanged worktree`.split(/\s+/),
 );
 
 function unknownCommand(repo: Repo, name: string): ExecResult {

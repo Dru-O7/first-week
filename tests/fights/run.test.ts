@@ -15,22 +15,24 @@ const camp: Room = { kind: 'camp', branch: 'quiet-camp' };
 const chest: Room = { kind: 'chest', branch: 'treasure-room' };
 
 describe('the act plan', () => {
-  const [first, second] = CONTENT.acts;
-  if (!first || !second) throw new Error('Two acts expected');
+  const [first, second, third] = CONTENT.acts;
+  if (!first || !second || !third) throw new Error('Three acts expected');
   const plansOf = (act: Act, taken: readonly string[] = []): readonly Plan[] => Array.from({ length: 500 }, (_, i) => planAct(CONTENT, act, i * 7919, taken)[0]);
   const plans = plansOf(first);
   const later = plansOf(second);
+  const last = plansOf(third);
   test('has five forks, then a camp, then the boss', () => {
-    for (const plan of [...plans, ...later]) {
+    for (const plan of [...plans, ...later, ...last]) {
       expect(plan).toHaveLength(7);
       expect(plan.slice(0, 5).every((fork) => fork.length === 2 || fork.length === 3)).toBe(true);
       expect(plan[5]?.map(({ kind }) => kind)).toEqual(['camp']);
     }
     expect(plans.every((plan) => plan[6]?.[0]?.branch === boss.branch)).toBe(true);
     expect(later.every((plan) => plan[6]?.[0]?.branch === 'hydra-lake')).toBe(true);
+    expect(last.every((plan) => plan[6]?.[0]?.branch === 'throne-of-main')).toBe(true);
   });
   test('starts with the easiest enemy, always offers a plain fight, and has a camp on the way', () => {
-    for (const plan of [...plans, ...later]) {
+    for (const plan of [...plans, ...later, ...last]) {
       const forks = plan.slice(0, 5);
       expect(forks.every((fork) => fork.some((room) => room.kind === 'fight'))).toBe(true);
       expect(forks.some((fork) => fork.some((room) => room.kind === 'camp'))).toBe(true);
@@ -44,11 +46,18 @@ describe('the act plan', () => {
       expect(plan[0]?.[0]).toEqual({ kind: 'fight', branch: 'bat-cave', enemy: 'bats' });
     }
   });
+  test('opens the third act with the Magpie, another fight and a camp', () => {
+    for (const plan of last) {
+      expect(plan[0]?.map(({ kind }) => kind)).toEqual(['fight', 'fight', 'camp']);
+      expect(plan[0]?.[0]).toEqual({ kind: 'fight', branch: 'magpie-tree', enemy: 'magpie' });
+    }
+  });
   test('never uses a branch name twice, even across acts, or one enemy twice at a fork', () => {
     plans.forEach((plan, i) => {
-      const names = [...plan, ...(later[i] ?? [])].flat().map((room) => room.branch);
+      const forks = [...plan, ...(later[i] ?? []), ...(last[i] ?? [])];
+      const names = forks.flat().map((room) => room.branch);
       expect(new Set(names).size).toBe(names.length);
-      for (const fork of [...plan, ...(later[i] ?? [])]) {
+      for (const fork of forks) {
         const enemies = fork.flatMap((room) => ('enemy' in room ? [room.enemy] : []));
         expect(new Set(enemies).size).toBe(enemies.length);
       }
@@ -222,7 +231,7 @@ describe('the Monolith', () => {
   test('git reset --hard takes staged files too, and commits survive it', () => {
     const player = Player.in(boss, { mode: 'guided' }).type('git add fire/ && git commit -m keep').type('end').type('end').type('end').type('git add .');
     const { hp } = player;
-    expect(player.s.enemies[0]?.next).toEqual({ kind: 'git', command: 'git reset --hard' });
+    expect(player.s.enemies[0]?.next).toEqual({ kind: 'git', command: 'git reset --hard', works: true, heals: 0 });
     player.type('end');
     const lost = player.events.find((event) => event.type === 'enemy-command');
     expect(lost?.type === 'enemy-command' && lost.lost.length).toBeGreaterThan(4);

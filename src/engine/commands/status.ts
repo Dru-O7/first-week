@@ -32,15 +32,31 @@ function remoteLines(repo: Repo): readonly string[] {
     : [`Your branch and 'origin/${branch}' have diverged.`];
 }
 
+function rebaseLines({ rebase, inProgress }: Repo): readonly string[] {
+  if (!rebase) return [];
+  const what = rebase.branch === null ? 'rebasing' : `rebasing branch '${rebase.branch}' on '${rebase.onto}'`;
+  const waiting = (inProgress?.conflicts.size ?? 0) > 0;
+  return [
+    `rebase in progress; onto ${rebase.onto}`,
+    `You are currently ${what}.`,
+    waiting ? '  (fix conflicts and then run "git rebase --continue")' : '  (all conflicts fixed: run "git rebase --continue")',
+    '  (use "git rebase --abort" to check out the original branch)',
+  ];
+}
+
 function progressLines(state: InProgress | null): readonly string[] {
-  if (!state) return [];
+  if (!state || state.kind === 'rebase') return [];
   if (state.kind === 'stash') return ['  (use "git add <file>..." to mark resolution)'];
   if (state.kind === 'merge') {
     return state.conflicts.size > 0
       ? ['You have unmerged paths.', '  (fix conflicts and run "git commit")', '  (use "git merge --abort" to abort the merge)']
       : ['All conflicts fixed but you are still merging.', '  (use "git commit" to conclude merge)'];
   }
-  return [`You are currently ${state.kind === 'revert' ? 'reverting' : `in a ${state.kind} of`} commit ${state.other}.`];
+  return [
+    `You are currently ${state.kind === 'revert' ? 'reverting' : 'cherry-picking'} commit ${state.other}.`,
+    state.conflicts.size > 0 ? `  (fix conflicts and run "git ${state.kind} --continue")` : `  (all conflicts fixed: run "git ${state.kind} --continue")`,
+    `  (use "git ${state.kind} --abort" to cancel the ${state.kind} operation)`,
+  ];
 }
 
 export function statusLines(repo: Repo): readonly string[] {
@@ -49,6 +65,7 @@ export function statusLines(repo: Repo): readonly string[] {
   const lines = [
     branch === null ? `HEAD detached at ${headId(repo)}` : `On branch ${branch}`,
     ...remoteLines(repo),
+    ...rebaseLines(repo),
     ...progressLines(repo.inProgress),
     ...section('Changes to be committed:', changeLines(staged)),
     ...section('Unmerged paths:', unmerged.map((path) => `both modified:   ${path}`)),

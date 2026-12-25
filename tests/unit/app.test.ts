@@ -10,7 +10,7 @@ import { CONTENT, explainDeath } from '../../src/content/index';
 import { NEW_PLAYER, dispatch, startRun } from '../../src/game/index';
 import type { RunStart, RunState } from '../../src/game/index';
 import { piecesOf } from '../../src/ui/words';
-import { Player, act2 } from '../fights/helpers';
+import { Player, act2, act3, king, pausedRebase, tagged } from '../fights/helpers';
 
 const RUN = 'detached-head/run';
 let store: Map<string, string>;
@@ -209,6 +209,14 @@ describe('saves', () => {
     expect(hydra.fight.enemies[0]?.regrown).toBeGreaterThan(0);
     for (const { state } of [conflict, kept, hydra]) expect(decodeRun(encodeRun({ state, commands: [] }))?.state).toEqual(state);
   });
+  test('and paused rebases, origin with news, boss phases and the wait for a tag', () => {
+    const rebase = pausedRebase();
+    expect(rebase.fight.repo.rebase).not.toBeNull();
+    const tide = act3('tide').type('end');
+    expect(tide.s.news).toBe(1);
+    const boss = Player.in(king, { act: 2 });
+    for (const { state } of [rebase, tide, boss, tagged(''), tagged('git tag v1.0')]) expect(decodeRun(encodeRun({ state, commands: [] }))?.state).toEqual(state);
+  });
   test('a broken save is set aside with a message', async () => {
     for (const bad of ['{', '{}', '{"version":99}', 'null']) {
       store = new Map([[RUN, bad]]);
@@ -315,7 +323,7 @@ describe('what outlives a run', () => {
   };
   test('every kind of room survives a save', () => {
     const states = phases();
-    expect(states.map((state) => state.phase.kind).sort()).toEqual(['camp', 'cleared', 'fight', 'fork', 'puzzle', 'reward']);
+    expect(states.map((state) => state.phase.kind).sort()).toEqual(['camp', 'cleared', 'fight', 'fork', 'puzzle', 'release', 'reward']);
     for (const state of states) expect(decodeRun(encodeRun({ state, commands: [] }))?.state).toEqual(state);
   });
   test('a profile from before stars still loads, and a broken one is set aside', async () => {
@@ -402,6 +410,44 @@ describe('untrusted input', () => {
   });
 });
 
+describe('what the screen shows of origin', () => {
+  const scene = (player: Player): readonly string[] => runView(player.state).scene.graph.nodes.flatMap(({ refs }) => refs);
+  const size = (player: Player): number => runView(player.state).scene.graph.nodes.length;
+  test('nothing a teammate pushed appears before a fetch', () => {
+    const player = act3('tide').type('end');
+    expect(size(player)).toBe(1);
+    player.type('git fetch');
+    expect(size(player)).toBe(2);
+    expect(scene(player)).toEqual(['main', 'origin/main']);
+  });
+  test('the map only names origin/main while it holds something new', () => {
+    const player = Player.in({ kind: 'camp', branch: 'harbour-camp' }, { act: 2 });
+    expect(scene(player)).not.toContain('origin/main');
+    expect(scene(player.type('git fetch'))).toContain('origin/main');
+    expect(scene(player.type('git merge origin/main && git push'))).not.toContain('origin/main');
+  });
+  test('merging says what it would do, what bugs would cost, and what a rebase would save', () => {
+    const waiting = (player: Player): unknown => {
+      const { scene: shown } = runView(player.state);
+      return shown.kind === 'fight' ? shown.enemies[0]?.waiting : null;
+    };
+    expect(waiting(act3('magpie'))).toEqual({ from: 'nest', damage: 20, rebased: 20, hurt: 8 });
+    const beast = act3('spaghetti').type('git add . && git commit -m work').type('end');
+    expect(waiting(beast)).toMatchObject({ from: 'feature', hurt: 0 });
+    const { damage, rebased } = waiting(beast) as { damage: number; rebased: number };
+    expect(rebased).toBe(damage + 8);
+  });
+});
+
+describe('a finished run', () => {
+  test('waits for a tag, then shows it on the commit that got it', () => {
+    expect(runView(tagged('').state)).toMatchObject({ phase: 'release', ending: null });
+    const { ending } = runView(tagged('git tag done').state);
+    expect(ending).toMatchObject({ kind: 'won', release: { tag: 'done', message: 'Beat the Headless King' } });
+    expect(ending?.why.join(' ')).toContain('stars are pushed and safe');
+  });
+});
+
 describe('completion', () => {
   const labels = (player: Player, input: string): readonly string[] => completions(player.state, input).map((c) => c.label);
   test('knows commands, paths, folders, branches and commits', () => {
@@ -412,5 +458,15 @@ describe('completion', () => {
     expect(labels(player, 'git revert ')).toHaveLength(2);
     expect(completions(player.state, 'git add . && git com')[0]?.text).toBe('git add . && git commit ');
     expect(labels(new Player().type('git add . && git commit -m a'), 'git switch g')).toEqual(['gremlin-nest']);
+  });
+  test('knows the commits, branches and steps that Act 3 is about', () => {
+    expect(labels(act3('magpie'), 'git cherry-pick ')).toHaveLength(3);
+    const tide = act3('tide');
+    expect(labels(tide, 'git merge o')).toEqual(['origin/main']);
+    expect(labels(tide, 'git pull ')).toEqual(['--rebase']);
+    expect(labels(act3('spaghetti'), 'git rebase ')).toContain('main');
+    expect(labels(pausedRebase(), 'git rebase ')).toEqual(['--continue', '--abort', '--skip']);
+    expect(labels(act3('pruner').type('end'), 'git reset --hard H')).toContain('HEAD@{1}');
+    expect(labels(tagged(''), 'git tag ')).toContain('v1.0');
   });
 });

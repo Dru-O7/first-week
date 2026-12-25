@@ -17,7 +17,7 @@ const staged = (s: Situation): readonly FileFact[] => s.files.filter((file) => f
 /** The same habit where enemies stand on several branches: one commit a turn, and the Duck's help with merging. */
 const stageAllOnBranches: Bot = (run, s) => {
   const hint = hintFor(run, s);
-  if (hint && /^(conflict|deliver|off-branch|stash-pop)/.test(hint.id)) return hint.command;
+  if (hint && /^(conflict|rebase|rescue|fetch|pull|pick|bring-in|deliver|off-branch|stash-pop)/.test(hint.id)) return hint.command;
   if (s.focus < run.focus) return 'end';
   if (staged(s).length > 0) return 'git commit -m "stuff"';
   return loose(s).length > 0 ? 'git add .' : 'end';
@@ -39,7 +39,7 @@ const stageAll: Bot = (run, s) => {
     case 'reward':
       return `git add ${s.offers[0]?.path ?? ''}`;
     case 'camp':
-      return s.camp?.pushed ? 'rest' : 'git push';
+      return s.camp?.pushed ? 'rest' : (s.camp?.behind ? 'git pull' : 'git push');
     default:
       return followDuck(run, s);
   }
@@ -90,7 +90,7 @@ const commit = (files: readonly FileFact[]): string => {
 };
 
 /** Merging, conflicts and stashing follow one right order, and the Duck knows it. Choosing commits is the bot's own work. */
-const ROUTINE = /^(conflict|deliver|off-branch|stash|committed-bug)/;
+const ROUTINE = /^(conflict|rebase|rescue|fetch|pull|pick|bring-in|deliver|off-branch|stash|step-aside|committed-bug)/;
 
 /** Unread cards and bugs come first. */
 function tidyUp(s: Situation): string | null {
@@ -141,7 +141,7 @@ const planner: Bot = (run, s) => {
     case 'reward':
       return `git add ${strongest(s.offers)?.path ?? ''}`;
     case 'camp':
-      if (!s.camp?.pushed) return 'git push';
+      if (!s.camp?.pushed) return s.camp?.behind ? 'git pull' : 'git push';
       return s.hp < s.maxHp * 0.85 ? 'rest' : `edit ${strongest(s.camp.deck.filter(({ path }) => path.startsWith('fire/')))?.path ?? ''}`;
     default:
       return followDuck(run, s);
@@ -154,13 +154,14 @@ export interface Trial {
   readonly bot: Bot;
   readonly start: RunStart;
   readonly target: readonly [number, number]; // percent of runs that clear Act 1
+  readonly whole?: readonly [number, number]; // percent of runs that clear everything
 }
 
 export const TRIALS: readonly Trial[] = [
   { name: 'Stages everything', mode: 'guided', bot: stageAll, start: VETERAN, target: [70, 85] },
   { name: 'Stages everything', mode: 'standard', bot: stageAll, start: VETERAN, target: [0, 19.9] },
   { name: 'Only follows the Duck', mode: 'guided', bot: followDuck, start: BEGINNER, target: [90, 100] },
-  { name: 'Reads enemy moves', mode: 'standard', bot: planner, start: VETERAN, target: [95, 100] },
+  { name: 'Reads enemy moves', mode: 'standard', bot: planner, start: VETERAN, target: [95, 100], whole: [35, 50] },
   { name: 'Reads enemy moves', mode: 'hard', bot: planner, start: VETERAN, target: [55, 75] },
 ];
 

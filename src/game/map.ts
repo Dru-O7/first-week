@@ -1,4 +1,4 @@
-import { commitById, createRepo, currentBranch, editFiles, execute, executeWords, headId, headTree } from '../engine/index';
+import { commitById, commitElsewhere, createRepo, currentBranch, editFiles, execute, executeWords, headId, headTree, isAncestor } from '../engine/index';
 import type { Path, Repo, Tree } from '../engine/index';
 import type { DeckFile, RelicId, Room } from './types';
 
@@ -75,6 +75,26 @@ export function chosenRoom(map: Repo, options: readonly Room[]): Room | null {
 /** The player may look around and make branches, but the dungeon's own paths stay where they are. */
 export function keepsPaths(before: Repo, after: Repo): boolean {
   return after.commits.size === before.commits.size && [...before.branches].every(([name, id]) => after.branches.get(name) === id);
+}
+
+// ---- Sharing `origin` with someone else ----
+
+/** Another adventurer pushed first. What they left is a file for the deck. */
+export const rivalPushes = (map: Repo, { path, line }: DeckFile): Repo =>
+  commitElsewhere(map, 'main', new Map([[path, { id: `gift-${path}`, line }]]), `Leave ${path} for whoever comes next`, 'teammate');
+
+/** Commits on `origin` that this map doesn't have yet. */
+export function isBehind(map: Repo): boolean {
+  const [mine, theirs] = [map.branches.get('main'), map.origin?.get('main')];
+  return mine !== undefined && theirs !== undefined && !isAncestor(map, theirs, mine);
+}
+
+/** The one time `main` may move at the player's word: when a merge brings in what's on `origin`. */
+export function onlyPulls(before: Repo, after: Repo): boolean {
+  const others = [...before.branches].every(([name, id]) => name === 'main' || after.branches.get(name) === id);
+  const [old, now] = [before.branches.get('main'), after.branches.get('main')];
+  const made = [...after.commits.values()].filter(({ id }) => !before.commits.has(id));
+  return others && isBehind(before) && old !== undefined && now !== undefined && isAncestor(after, old, now) && !isBehind(after) && made.every(({ parents }) => parents.length > 1);
 }
 
 export interface Staged {

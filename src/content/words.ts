@@ -9,6 +9,9 @@ export const GLOSSARY: readonly { readonly word: string; readonly meaning: strin
   { word: 'merge', meaning: "Bringing another branch's commits into the one you're on." },
   { word: 'conflict', meaning: 'Both sides changed the same lines, so Git asks you which to keep.' },
   { word: 'stash', meaning: 'A shelf for changes you haven\'t committed. `git stash pop` takes them back down.' },
+  { word: 'rebase', meaning: 'Copying your commits on top of another branch, so the history stays one straight line.' },
+  { word: 'reflog', meaning: 'Git\'s diary of every place HEAD has been. Lost commits are still listed there.' },
+  { word: 'tag', meaning: 'A name for one commit that never moves, such as a release.' },
   { word: 'remote', meaning: 'A copy of the repository somewhere else. `origin` is its usual name.' },
 ];
 
@@ -20,6 +23,9 @@ export const REAL_GIT: readonly { readonly title: string; readonly text: string 
   { title: 'Files', text: 'Every file here has one line. In real Git, two people can change different lines of a file without a conflict.' },
   { title: 'Protected branches', text: 'Git has no protected branches. Hosting services such as GitHub and GitLab add that rule, so changes to important branches arrive by merge.' },
   { title: 'Conflicts', text: 'In real Git the line you keep is just the line you keep. Here it also becomes that file\'s base line for the rest of the run.' },
+  { title: 'Teammates', text: 'Someone who works from a clone of their own can push at any time. Here they push exactly once a turn, and never touch your files.' },
+  { title: 'The reflog', text: 'It only exists in your own copy of a repository. Git clears old entries after a few weeks or months, so lost commits don\'t wait forever.' },
+  { title: 'Rebasing', text: 'A rebase makes new commits and leaves the old ones behind. Don\'t do it to commits that others already have.' },
   { title: 'Default messages', text: 'Real `git revert` and `git merge` open a text editor for the message. Here they use the default one.' },
   { title: 'Undo', text: 'The undo button belongs to the game. Git has no single undo, but it has a command for almost every kind.' },
   { title: 'Rewards and camps', text: 'Relics, stars and the words `rest`, `edit`, `skip` and `undo` belong to the game. The map is a real repository, and `git push` works as it does here.' },
@@ -48,6 +54,8 @@ export const REFUSALS: Readonly<Record<Refusal, string>> = {
   'not-in-deck': "That file isn't in your deck. Name one that is, like `fire/ember`.",
   'only-at-camp': 'You can only do that at a camp.',
   'nothing-to-skip': "There's nothing to skip here.",
+  'tag-first': 'The run is won. Give it a name with `git tag v1.0`.',
+  'pull-only': 'Someone else has pushed too, and the dungeon keeps your commits as they are. `git pull` brings theirs in.',
 };
 
 export const SECRETS: Readonly<Record<Secret, string>> = {
@@ -78,6 +86,29 @@ const files = (count: number): string => (count === 1 ? '1 file' : `${count} fil
 /** What several strikes of the same strength come to. */
 export const strikeEffect = (loss: number): string => (loss === 0 ? 'Your block absorbs all of it.' : `You lose ${loss} HP.`);
 
+/** A hard reset to an earlier commit takes commits away, not only uncommitted work. */
+function describeRewind(heals: number, s: Situation): string {
+  const dirty = s.files.filter((file) => file.state !== 'untracked').length;
+  const wiped = dirty === 0 ? '' : ` ${files(dirty)} you haven't committed will be lost.`;
+  const where = s.branch === null ? 'HEAD goes back 2 commits.' : `\`${s.branch}\` goes back 2 commits.`;
+  return `${where}${heals > 0 ? ` That heals ${heals} HP.` : ''}${wiped}`;
+}
+
+/** What a Git command typed by an enemy will do to the player's repository. */
+function describeCommand({ command, works, heals }: Extract<Intent, { kind: 'git' }>, s: Situation): MoveText {
+  const say = (effect: string): MoveText => ({ label: command, effect });
+  if (!works) return say('Git will refuse this.');
+  if (command.startsWith('git branch -D')) return say('The branch goes. Its commits stay in the reflog for a while.');
+  if (command === 'git checkout --detach') return say(s.branch === null ? 'You are on no branch already.' : 'You will stand on no branch. Commits you make there belong to none.');
+  if (command.startsWith('git reset --hard ')) return say(describeRewind(heals, s));
+  if (command === 'git reset --hard') {
+    const all = s.files.filter((file) => file.state !== 'untracked').length;
+    return say(all === 0 ? 'Nothing uncommitted to lose.' : `${files(all)} you haven't committed will be lost, staged or not.`);
+  }
+  const loose = s.files.filter((file) => file.state === 'unstaged').length;
+  return say(loose === 0 ? 'No unstaged changes to lose.' : `${files(loose)} with unstaged changes will be undone.`);
+}
+
 /** What an enemy's next move will do, given the state right now. */
 export function describeMove(next: Intent, s: Situation): MoveText {
   switch (next.kind) {
@@ -89,14 +120,8 @@ export function describeMove(next: Intent, s: Situation): MoveText {
         effect: softened > 0 ? `Block takes ${softened}, you lose ${next.loss} HP.` : `You lose ${next.loss} HP.`,
       };
     }
-    case 'git': {
-      const loose = s.files.filter((file) => file.state === 'unstaged').length;
-      if (next.command === 'git reset --hard') {
-        const all = s.files.filter((file) => file.state !== 'untracked').length;
-        return { label: next.command, effect: all === 0 ? 'Nothing uncommitted to lose.' : `${files(all)} you haven't committed will be lost, staged or not.` };
-      }
-      return { label: next.command, effect: loose === 0 ? 'No unstaged changes to lose.' : `${files(loose)} with unstaged changes will be undone.` };
-    }
+    case 'git':
+      return describeCommand(next, s);
     case 'drop':
       return { label: `drop ${next.name}`, effect: `A bug lands in your working tree. Committed, it costs ${next.hurt} HP a turn.` };
     case 'disguise':
@@ -105,6 +130,8 @@ export function describeMove(next: Intent, s: Situation): MoveText {
       return { label: `commit ${next.name}`, effect: `A bug lands on \`${s.branch ?? 'HEAD'}\` and costs ${next.hurt} HP a turn. Staged files stay staged.` };
     case 'crack':
       return { label: 'commit a cracked copy', effect: `One file from your latest commit says \`hurt ${next.hurt}\` on its branch.` };
+    case 'tangle':
+      return { label: `commit ${next.path}`, effect: next.works ? 'Its branch moves on, so your next merge needs a rebase first.' : 'It can\'t while you stand on its branch.' };
   }
 }
 
@@ -118,6 +145,11 @@ const HELP: Readonly<Record<string, string>> = {
   saboteur: '`git revert` its bug at once, and keep `guard/` files for the two strikes in a row.',
   knight: 'Prepare on `main`, then switch to `mirror` and merge. Keep the line from `main` in a conflict.',
   hydra: 'Save up commits on `main`, then merge `main` into all three heads in one turn.',
+  magpie: 'Look at `git log nest` and `git cherry-pick` the one good commit on your first turn.',
+  tide: 'Your teammate pushes damage to `origin` every turn. `git pull` lands all of it for 1 focus.',
+  spaghetti: 'Save up commits on `feature`, then `git rebase main`, switch and merge. A straight history leaves it no armour.',
+  pruner: 'Three strong commits sit on `storm`. `git reflog` finds them after the branch is gone, and `git merge` lands them.',
+  king: 'Before he resets, step off `main` with `git switch -c shelter`. Then he only rewinds a branch you don\'t need.',
   mimic: 'After it swaps a card you get two strikes in a row. Commit `guard/` files for both.',
 };
 

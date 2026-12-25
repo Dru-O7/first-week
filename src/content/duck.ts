@@ -26,14 +26,52 @@ function workplace(s: Situation): string {
   const open = alive(s).filter((enemy) => !enemy.locked && !enemy.regrows);
   return (open.find(({ branch }) => branch === s.branch) ?? open[0])?.branch ?? s.home;
 }
+/** `git reset --hard` empties the desk. With a commit behind it, it also takes the branch back. */
+const wipes = (s: Situation): boolean => alive(s).some(({ next }) => next.kind === 'git' && next.works && next.command.startsWith('git reset --hard'));
+const rewinds = (s: Situation): boolean => alive(s).some(({ next }) => next.kind === 'git' && next.works && next.command.startsWith('git reset --hard '));
+
 const target = (s: Situation): string => foe(s)?.branch ?? 'main';
+
+/** What merging would do once the way is clear. Where merge commits add armour, that means after a rebase. */
+const reach = ({ waiting }: EnemyFact): number => (waiting === null || waiting.from === 'HEAD' ? 0 : waiting.rebased);
+/** One focus for the merge, and one more where the branch has to be rebased first. */
+const priceOf = ({ knots, waiting }: EnemyFact): number => (knots > 0 && waiting?.straight === false ? 2 : 1);
 
 /** An enemy that falls once finished commits are merged into its branch. Heads that regrow have to fall together. */
 function delivery(s: Situation): EnemyFact | undefined {
   if (s.phase !== 'fight' || s.paused !== null || s.focus === 0) return undefined;
-  const ripe = alive(s).filter((enemy) => (enemy.waiting?.damage ?? 0) >= enemy.hp);
+  const ripe = alive(s).filter((enemy) => reach(enemy) >= enemy.hp && s.focus >= priceOf(enemy));
   if (ripe.some(({ regrows }) => regrows) && (ripe.length < alive(s).length || s.focus < ripe.length)) return undefined;
   return ripe.find(({ branch }) => branch === s.branch) ?? ripe[0];
+}
+
+const rebaseFirst = (s: Situation): boolean => {
+  const enemy = delivery(s);
+  return enemy !== undefined && priceOf(enemy) > 1;
+};
+
+/** The lone enemy on the branch where the player works. Whatever is merged there hits it at once. */
+function host(s: Situation): EnemyFact | undefined {
+  const [enemy, ...others] = alive(s);
+  return s.phase === 'fight' && s.paused === null && enemy && others.length === 0 && !enemy.locked && enemy.branch === s.home ? enemy : undefined;
+}
+const isRemote = (enemy: EnemyFact | undefined): boolean => enemy?.waiting?.from.startsWith('origin/') ?? false;
+
+/** Commits worth merging right now: from a local branch, and without bugs. */
+function bounty(s: Situation): string | null {
+  const enemy = host(s);
+  if (!enemy || s.focus === 0) return null;
+  const { waiting, lost } = enemy;
+  if (waiting && waiting.hurt === 0 && waiting.damage > 0 && waiting.from !== 'HEAD' && !isRemote(enemy)) return waiting.from;
+  return lost && lost.damage > 0 ? lost.commit : null;
+}
+
+/** A pull costs 1 focus however much it brings, so it's worth waiting for two waves, a last hit or an idle moment. */
+function worthPulling(s: Situation): boolean {
+  const enemy = host(s);
+  if (!enemy || !isRemote(enemy) || s.focus === 0) return false;
+  const damage = enemy.waiting?.damage ?? 0;
+  return damage >= enemy.hp || damage >= 30 || best(s, [...staged(s), ...usable(s)]).worth < damage;
 }
 
 const conflicts = (s: Situation): readonly FileFact[] => s.files.filter((file) => file.sides !== null);
@@ -80,7 +118,12 @@ function best(s: Situation, files: readonly FileFact[]): Choice {
 
 const guards = (s: Situation, folder: string): boolean => s.files.some((file) => file.folder === folder && file.burn === 0);
 /** From Act 2 on, the answer to a hard reset is the stash. Before that it's a commit. */
-const stashes = (s: Situation): boolean => s.act > 0 && runsNext(s, 'git reset --hard');
+const stashes = (s: Situation): boolean => s.act > 0 && wipes(s);
+/** Nothing useful is left to commit this turn. */
+const spent = (s: Situation): boolean => s.focus === 0 || best(s, [...staged(s), ...usable(s)]).worth === 0;
+/** Off the branch on purpose, so that a hard reset rewinds another one. */
+const dodging = (s: Situation): boolean => rewinds(s) && spent(s);
+const freeName = (s: Situation, name: string): string => (s.branches.includes(name) ? freeName(s, `${name}-too`) : name);
 const crowded = (s: Situation): boolean => s.files.length > 5;
 const folderPath = (folder: string): string => (folder === '.' ? '.' : `${folder}/`);
 
@@ -145,6 +188,20 @@ export const DUCK_RULES: readonly DuckRule[] = [
     command: (s) => `git add ${bestOffer(s)?.path ?? '.'}`,
   },
   {
+    id: 'tag',
+    urgent: true,
+    when: (s) => s.phase === 'release',
+    say: 'Every release gets a name, and `git tag` gives this one its own.',
+    command: () => 'git tag v1.0',
+  },
+  {
+    id: 'camp-pull',
+    urgent: true,
+    when: (s) => s.camp !== null && s.camp.behind,
+    say: 'Another adventurer pushed first, so your push would be rejected. Pull their commit in.',
+    command: () => 'git pull',
+  },
+  {
     id: 'push',
     urgent: true,
     when: (s) => s.camp !== null && !s.camp.pushed,
@@ -203,9 +260,17 @@ export const DUCK_RULES: readonly DuckRule[] = [
     },
   },
   {
+    id: 'rebase-goes-on',
+    urgent: true,
+    mayPause: true,
+    when: (s) => s.paused === 'rebase',
+    say: 'The rebase is waiting for you. `--continue` copies the commits that are left.',
+    command: () => 'git rebase --continue',
+  },
+  {
     id: 'conflict-done',
     urgent: true,
-    when: (s) => s.paused !== null && s.paused !== 'stash' && s.focus > 0,
+    when: (s) => s.paused !== null && s.paused !== 'stash' && s.paused !== 'rebase' && s.focus > 0,
     say: 'Nothing is left to settle. A commit finishes it.',
     command: () => 'git commit --no-edit',
   },
@@ -217,36 +282,101 @@ export const DUCK_RULES: readonly DuckRule[] = [
     command: (s) => `git ${s.paused ?? 'merge'} --abort`,
   },
   {
+    id: 'rescue',
+    urgent: true,
+    when: (s) => s.phase === 'fight' && s.branch === null && s.enemies.some(({ waiting }) => waiting?.from === 'HEAD'),
+    say: 'HEAD is detached, so no branch holds your commits. `git switch -c` makes one here.',
+    command: (s) => `git switch -c ${freeName(s, 'rescue')}`,
+  },
+  {
+    id: 'fetch',
+    when: (s) => host(s) !== undefined && s.news > 0,
+    say: 'A teammate pushed. `git fetch` shows what\'s on `origin` without touching your work.',
+    command: () => 'git fetch',
+  },
+  {
+    id: 'pull',
+    urgent: true,
+    when: (s) => worthPulling(s) && s.branch === target(s),
+    say: (s) => `\`origin/main\` holds ${host(s)?.waiting?.damage ?? 0} damage. \`git pull\` lands it all for 1 focus.`,
+    command: () => 'git pull',
+  },
+  {
+    id: 'pick',
+    urgent: true,
+    when: (s) => s.focus > 0 && s.branch === target(s) && (host(s)?.pick?.damage ?? 0) > 0,
+    say: (s) => `Bugs surround one good commit on \`${host(s)?.waiting?.from ?? 'that branch'}\`. \`git cherry-pick\` copies only that one.`,
+    command: (s) => `git cherry-pick ${host(s)?.pick?.commit ?? 'HEAD'}`,
+  },
+  {
+    id: 'bring-in',
+    urgent: true,
+    mayPause: true,
+    when: (s) => bounty(s) !== null && s.branch === target(s),
+    say: (s) =>
+      bounty(s) === host(s)?.lost?.commit
+        ? '`git reflog` still lists commits that no branch holds. Merge them by their id.'
+        : `\`${bounty(s) ?? ''}\` holds strong commits. Merge it into the enemy's branch.`,
+    command: (s) => `git merge ${bounty(s) ?? 'HEAD'}`,
+  },
+  {
+    id: 'bring-in-stage',
+    when: (s) => bounty(s) !== null && s.branch === target(s) && untracked(s).length > 0,
+    say: 'Git isn\'t tracking this file, so the stash would leave it behind. Stage it first.',
+    command: (s) => `git add ${untracked(s)[0]?.path ?? '.'}`,
+  },
+  {
+    id: 'bring-in-stash',
+    when: (s) => bounty(s) !== null && s.branch === target(s) && unfinished(s),
+    say: 'Unfinished work is in the way of that merge. `git stash` puts it aside.',
+    command: () => 'git stash',
+  },
+  {
+    id: 'rebase',
+    urgent: true,
+    mayPause: true,
+    when: (s) => rebaseFirst(s) && s.branch === s.home,
+    say: 'Your commits can win this. `git rebase main` first, so the merge ties no knot.',
+    command: (s) => `git rebase ${target(s)}`,
+  },
+  {
+    id: 'rebase-walk',
+    urgent: true,
+    when: (s) => rebaseFirst(s) && s.branch !== s.home,
+    say: (s) => `The branch \`${s.home}\` needs a rebase before you merge it. Go there first.`,
+    command: (s) => `git switch ${s.home}`,
+  },
+  {
     id: 'deliver',
     urgent: true,
     mayPause: true,
-    when: (s) => delivery(s)?.branch === s.branch,
+    when: (s) => delivery(s)?.branch === s.branch && !rebaseFirst(s) && !isRemote(delivery(s)),
     say: (s) => `\`${delivery(s)?.waiting?.from ?? 'main'}\` holds enough damage to win here. Bring its commits over.`,
     command: (s) => `git merge ${delivery(s)?.waiting?.from ?? 'main'}`,
   },
   {
     id: 'deliver-walk',
     urgent: true,
-    when: (s) => delivery(s) !== undefined && delivery(s)?.branch !== s.branch,
+    when: (s) => delivery(s) !== undefined && delivery(s)?.branch !== s.branch && !rebaseFirst(s),
     say: (s) => `Your commits can beat the enemy on \`${delivery(s)?.branch ?? ''}\`. Go there, then merge them in.`,
     command: (s) => `git switch ${delivery(s)?.branch ?? 'main'}`,
   },
   {
     id: 'deliver-stage',
-    when: (s) => (delivery(s) !== undefined || s.branch !== workplace(s)) && s.paused === null && untracked(s).length > 0,
+    when: (s) => !dodging(s) && (delivery(s) !== undefined || s.branch !== workplace(s)) && s.paused === null && untracked(s).length > 0,
     say: 'Git isn\'t tracking this file, so the stash would leave it behind. Stage it first.',
     command: (s) => `git add ${untracked(s)[0]?.path ?? '.'}`,
   },
   {
     id: 'deliver-stash',
-    when: (s) => delivery(s) !== undefined && unfinished(s),
+    when: (s) => delivery(s) !== undefined && !isRemote(delivery(s)) && unfinished(s),
     say: 'Unfinished work is in the way. `git stash` puts it aside for now.',
     command: () => 'git stash',
   },
   {
     id: 'off-branch',
     urgent: true,
-    when: (s) => s.phase === 'fight' && s.paused === null && s.branch !== workplace(s),
+    when: (s) => !dodging(s) && s.phase === 'fight' && s.paused === null && s.branch !== workplace(s),
     say: (s) =>
       workplace(s) === target(s)
         ? `The enemy stands on \`${target(s)}\`. Only commits on that branch hit it.`
@@ -255,19 +385,19 @@ export const DUCK_RULES: readonly DuckRule[] = [
   },
   {
     id: 'off-branch-stash',
-    when: (s) => s.phase === 'fight' && s.paused === null && s.branch !== workplace(s) && unfinished(s),
+    when: (s) => !dodging(s) && s.phase === 'fight' && s.paused === null && s.branch !== workplace(s) && unfinished(s),
     say: 'Git won\'t switch while these changes are in the way. Put them aside.',
     command: () => 'git stash',
   },
   {
     id: 'stash-pop',
-    when: (s) => s.phase === 'fight' && s.paused === null && s.stashes > 0 && !runsNext(s, 'git reset --hard'),
+    when: (s) => s.phase === 'fight' && s.paused === null && s.stashes > 0 && !wipes(s),
     say: 'The coast is clear. Take your files back out of the stash.',
     command: () => 'git stash pop',
   },
   {
     id: 'stash-drop',
-    when: (s) => s.phase === 'fight' && s.paused === null && s.stashes > 0 && s.files.length === 0 && !runsNext(s, 'git reset --hard'),
+    when: (s) => s.phase === 'fight' && s.paused === null && s.stashes > 0 && s.files.length === 0 && !wipes(s),
     say: 'Newer lines have replaced those stashed changes, so they\'re no use now. Let them go.',
     command: () => 'git stash drop',
   },
@@ -319,6 +449,13 @@ export const DUCK_RULES: readonly DuckRule[] = [
     when: (s) => stashes(s) && unfinished(s) && (s.focus === 0 || best(s, [...staged(s), ...usable(s)]).worth === 0),
     say: '`git reset --hard` can\'t reach the stash. Hide your files there for a turn.',
     command: () => 'git stash',
+  },
+  {
+    id: 'step-aside',
+    urgent: true,
+    when: (s) => dodging(s) && s.paused === null && alive(s).some(({ branch }) => branch === s.branch),
+    say: (s) => `That reset rewinds the branch you stand on. Step off \`${s.branch ?? 'main'}\`, and it stays whole.`,
+    command: (s) => `git switch -c ${freeName(s, 'shelter')}`,
   },
   {
     id: 'last-call',
@@ -416,6 +553,10 @@ function foresee(name: string, next: Intent): string {
     case 'strike':
       return next.loss === 0 ? `The ${name} strikes next, but your block will take it.` : `The ${name} strikes next. You will lose ${next.loss} HP.`;
     case 'git':
+      if (!next.works) return `The ${name} will try \`${next.command}\`, and Git will refuse.`;
+      if (next.command === 'git checkout --detach') return `The ${name} will detach your HEAD, so new commits belong to no branch.`;
+      if (next.command.startsWith('git reset --hard ')) return `The ${name} will take the branch you stand on back two commits.`;
+      if (next.command.startsWith('git branch -D ')) return `The ${name} will delete the branch \`${next.command.slice(14)}\`.`;
       if (next.command === 'git restore .') return `The ${name} will undo every change you haven't staged.`;
       if (next.command === 'git reset --hard') return `The ${name} will wipe everything you haven't committed.`;
       return `The ${name} will run \`${next.command}\` next.`;
@@ -427,6 +568,8 @@ function foresee(name: string, next: Intent): string {
       return `The ${name} will commit a bug to the branch you're on.`;
     case 'crack':
       return `The ${name} will commit a cracked copy of your latest work.`;
+    case 'tangle':
+      return `The ${name} will commit to its own branch.`;
   }
 }
 
@@ -437,6 +580,7 @@ function foreseeAll(s: Situation): string {
     return s.incoming === 0 ? `All ${others.length + 1} strike next, but your block will take it.` : `All ${others.length + 1} strike next. You will lose ${s.incoming} HP.`;
   }
   if (enemy.always?.kind === 'crack') return `The ${enemy.name} will take ${s.incoming} HP and commit a cracked copy on \`${enemy.branch}\`.`;
+  if (enemy.always?.kind === 'tangle') return `The ${enemy.name} will take ${s.incoming} HP and commit to \`${enemy.branch}\`.`;
   return foresee(enemy.name, enemy.next);
 }
 
@@ -448,7 +592,10 @@ export function whatComes(s: Situation): string {
     case 'reward':
       return 'Something is lying on the floor. Git isn\'t tracking it yet.';
     case 'camp':
+      if (s.camp?.behind) return 'Someone else has pushed to `origin` since you last did.';
       return s.camp?.pushed ? 'You can do one thing here, then the path goes on.' : 'You carry stars that only exist here. Dying would lose them.';
+    case 'release':
+      return 'The King is down, and `main` is yours.';
     case 'puzzle':
       return 'Nothing can hurt you here. The list shows what has to be true.';
     default:

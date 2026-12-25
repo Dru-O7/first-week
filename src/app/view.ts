@@ -11,7 +11,7 @@ export interface GraphNode {
   readonly message: string;
   readonly isHead: boolean;
   readonly byEnemy: boolean;
-  readonly refs: readonly string[]; // branches that point here
+  readonly refs: readonly string[]; // branches, origin's branches and tags that point here
   readonly stubs: number; // paths that left from here and weren't taken
 }
 
@@ -36,7 +36,9 @@ export interface EnemyView {
   readonly beaten: boolean;
   readonly elite: boolean;
   readonly locked: boolean; // stands on a protected branch
-  readonly waiting: { readonly from: string; readonly damage: number } | null; // what merging that branch in would do
+  readonly phase: number;
+  readonly phases: number;
+  readonly waiting: { readonly from: string; readonly damage: number; readonly rebased: number; readonly hurt: number } | null; // what merging that branch in would do
 }
 
 /** One line of what's coming. */
@@ -76,6 +78,7 @@ export interface OfferView {
 }
 
 export interface CampView {
+  readonly behind: boolean; // someone else pushed first
   readonly pushed: boolean;
   readonly stars: number; // not banked yet
   readonly heal: number;
@@ -102,6 +105,7 @@ export interface Ending {
   readonly enemy: string | null;
   readonly commits: readonly LoggedCommit[];
   readonly beaten: number;
+  readonly release: { readonly tag: string; readonly id: CommitId; readonly message: string } | null; // the commit that ends a finished run
 }
 
 export interface RunView {
@@ -138,7 +142,7 @@ export interface RunView {
 function lanes(repo: Repo, first: string): ReadonlyMap<CommitId, number> {
   const lane = new Map<CommitId, number>();
   const names = [...repo.branches.keys()].sort((a, b) => Number(b === first) - Number(a === first));
-  const tips = [...names.map((name) => repo.branches.get(name) ?? ''), headId(repo)];
+  const tips = [...names.map((name) => repo.branches.get(name) ?? ''), ...repo.tracking.values(), headId(repo)];
   let next = 0;
   for (const tip of tips) {
     let used = false;
@@ -158,10 +162,18 @@ function shortest(repo: Repo, id: CommitId): string {
   return id.slice(0, length);
 }
 
+/** Every name for a commit, the way `git log --decorate` writes them. */
+const namesOf = (repo: Repo): readonly (readonly [string, CommitId])[] => [
+  ...repo.branches,
+  ...[...repo.tracking].map(([name, id]) => [`origin/${name}`, id] as const),
+  ...[...repo.tags].map(([name, id]) => [`tag: ${name}`, id] as const),
+];
+
 /** `stubs` names the branches that are only drawn as short dead ends, and `quiet` the ones that aren't named. */
 export function graphOf(repo: Repo, stubs: readonly string[] = [], quiet: readonly string[] = [], first = 'main'): Graph {
   const head = headId(repo);
-  const visible = reachable(repo, head, ...repo.branches.values());
+  const visible = reachable(repo, head, ...repo.branches.values(), ...repo.tracking.values());
+  const names = namesOf(repo).filter(([name]) => !stubs.includes(name) && !quiet.includes(name));
   const lane = lanes(repo, first);
   const nodes = visible.map((commit, column): GraphNode => ({
     id: commit.id,
@@ -171,7 +183,7 @@ export function graphOf(repo: Repo, stubs: readonly string[] = [], quiet: readon
     message: commit.message.split('\n')[0] ?? '',
     isHead: commit.id === head,
     byEnemy: commit.author === 'enemy',
-    refs: [...repo.branches].filter(([name, id]) => id === commit.id && !stubs.includes(name) && !quiet.includes(name)).map(([name]) => name),
+    refs: names.filter(([, id]) => id === commit.id).map(([name]) => name),
     stubs: stubs.filter((name) => repo.branches.get(name) === commit.id).length,
   }));
   const links = visible.flatMap((commit) => commit.parents.map((from) => ({ from, to: commit.id })));
@@ -202,8 +214,9 @@ function movesOf(s: Situation): readonly ForeseenMove[] {
 
 export function fightScene(run: RunState, fight: FightState): Scene {
   const s = fightSituation(CONTENT, run, fight, 'dead');
-  const enemies = s.enemies.map(({ id, name, branch, hp, maxHp, armour, beaten, elite, locked, waiting }): EnemyView => ({
-    id, name, branch, hp, maxHp, armour, beaten, elite, locked, waiting: waiting && { from: waiting.from, damage: Math.min(hp, waiting.damage) },
+  const enemies = s.enemies.map(({ id, name, branch, hp, maxHp, armour, beaten, elite, locked, phase, phases, waiting }): EnemyView => ({
+    id, name, branch, hp, maxHp, armour, beaten, elite, locked, phase, phases,
+    waiting: waiting && { from: waiting.from, damage: Math.min(hp, waiting.damage), rebased: Math.min(hp, waiting.rebased), hurt: waiting.hurt },
   }));
   const def = CONTENT.enemies[fight.enemies[0]?.def ?? ''];
   const foe: FoeView = { name: def?.name ?? 'enemy', rule: def?.rule ?? null, elite: s.enemies.some(({ elite }) => elite), moves: movesOf(s) };
@@ -228,7 +241,10 @@ function mapScene(run: RunState): Scene {
   const past = [...run.past, ...run.plan.flat().map(({ branch }) => branch)].filter((branch) => branch !== here && !open.includes(branch) && map.branches.has(branch));
   const cleared = map.commits.get(map.branches.get('main') ?? '')?.tree;
   const taken = past.filter((branch) => cleared?.has(`rooms/${branch}`));
-  return { kind: 'path', graph: graphOf(map, past.filter((branch) => !taken.includes(branch)), taken), doors: options.map(doorOf) };
+  // Where `origin` is only matters down here while it holds something that this map doesn't.
+  const [theirs, mine] = [map.tracking.get('main'), map.branches.get('main') ?? ''];
+  const old = theirs !== undefined && reachable(map, mine).some(({ id }) => id === theirs);
+  return { kind: 'path', graph: graphOf(map, past.filter((branch) => !taken.includes(branch)), [...taken, ...(old ? ['origin/main'] : [])]), doors: options.map(doorOf) };
 }
 
 function sceneOf(run: RunState): Scene {
@@ -243,9 +259,15 @@ function sceneOf(run: RunState): Scene {
 function endingOf(run: RunState): Ending | null {
   const { phase, commits } = run;
   const { total, pushed } = starsOf(run.map);
-  const base = { commits, act: run.act + 1, beaten: run.beaten.length, enemy: null, lostStars: 0 };
+  const base = { commits, act: run.act + 1, beaten: run.beaten.length, enemy: null, lostStars: 0, release: null };
   if (phase.kind === 'practised') return { ...base, kind: 'practised', why: ['You have used every command that beats this enemy.'] };
-  if (phase.kind === 'cleared') return { ...base, kind: 'won', why: [`The last boss is beaten. All ${total} stars are pushed and safe.`] };
+  if (phase.kind === 'cleared') {
+    const id = headId(run.map);
+    const [tag] = [...run.map.tags].find(([, at]) => at === id) ?? [];
+    const release = tag === undefined ? null : { tag, id, message: run.map.commits.get(id)?.message ?? '' };
+    const landed = `${run.beaten.length} enemies fell to ${commits.length} commits.`;
+    return { ...base, kind: 'won', release, why: ['The Headless King is gone, and HEAD is back where it belongs: on `main`.', `${landed} All ${total} stars are pushed and safe.`] };
+  }
   if (phase.kind !== 'dead') return null;
   const def = CONTENT.enemies[phase.cause.enemy];
   const why = explainDeath(phase.cause, def?.name ?? 'enemy');

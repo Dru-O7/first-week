@@ -14,6 +14,9 @@ const stashed = (count: number): Check => ({ kind: 'stashed', count });
 
 const edit = (path: string, line: string): PuzzleStep => ({ kind: 'edit', path, line });
 const run = (line: string): PuzzleStep => ({ kind: 'run', line });
+const mate = (path: string, line: string, message: string): PuzzleStep => ({ kind: 'mate', path, line, message });
+const fetched = (is = true): Check => ({ kind: 'fetched', is });
+const count = (commits: number): Check => ({ kind: 'commits', count: commits });
 
 const FIRE = ['fire/ember', 'fire/torch', 'fire/spark', 'fire/flare'] as const;
 const GUARD = ['guard/oak', 'guard/iron', 'guard/shell', 'guard/wall'] as const;
@@ -238,6 +241,130 @@ const lessons: readonly PuzzleDef[] = [
       ],
     }),
   },
+  // ---- Act 3 ----
+  {
+    id: 'pick',
+    kind: 'lesson',
+    name: 'Just that one',
+    story: 'The branch `nest` holds a good commit between two bugs. Bring only the good one to `main`.',
+    room: 'lesson',
+    build: () => ({
+      files: [file('guard/oak', 'block 4')],
+      steps: [
+        run('git switch -c nest'),
+        edit('shiny.bug', 'hurt 3'), run('git add .'), run('git commit -m "shiny thing"'),
+        edit('fire/stolen', 'burn 9'), run('git add .'), run('git commit -m "borrowed fire"'),
+        edit('button.bug', 'hurt 3'), run('git add .'), run('git commit -m "another shiny thing"'),
+        run('git switch main'),
+      ],
+      goals: [
+        { say: '`main` has `fire/stolen`', all: [tip('main', 'fire/stolen', 'burn 9')] },
+        { say: 'No bug came along', all: [on('main'), committed('shiny.bug', null), committed('button.bug', null)] },
+      ],
+      hints: [
+        { when: [on('main'), committed('fire/stolen', null), committed('shiny.bug', null)], say: '`git cherry-pick` copies one commit. `nest~1` is the one before the last.', command: 'git cherry-pick nest~1' },
+        { when: [on('nest')], say: 'The copy lands on the branch you stand on, so go to `main` first.', command: 'git switch main' },
+      ],
+    }),
+  },
+  {
+    id: 'fetch',
+    kind: 'lesson',
+    name: 'Any news?',
+    story: 'A teammate has pushed something to `origin`. Find out what it is, without changing any of your files.',
+    room: 'lesson',
+    build: () => ({
+      files: [file('fire/ember', 'burn 4')],
+      remote: true,
+      steps: [mate('fire/gift', 'burn 8', 'a gift')],
+      goals: [{ say: 'You know everything that\'s on `origin`', all: [fetched()] }],
+      hints: [{ when: [fetched(false)], say: '`git fetch` updates `origin/main`, and leaves your own branch alone.', command: 'git fetch' }],
+    }),
+  },
+  {
+    id: 'pull',
+    kind: 'lesson',
+    name: 'Bring it home',
+    story: 'You and a teammate both committed. Get their work into your `main`, next to your own.',
+    room: 'lesson',
+    build: () => ({
+      files: [file('fire/ember', 'burn 4')],
+      remote: true,
+      steps: [mate('fire/gift', 'burn 8', 'a gift'), edit('fire/ember', 'burn 6'), run('git commit -am "my own work"')],
+      goals: [
+        { say: '`main` has `fire/gift`', all: [tip('main', 'fire/gift', 'burn 8')] },
+        { say: 'Your own commit is still there', all: [tip('main', 'fire/ember', 'burn 6')] },
+      ],
+      hints: [{ when: [on('main'), committed('fire/gift', null)], say: '`git pull` fetches, and then merges what came in.', command: 'git pull' }],
+    }),
+  },
+  {
+    id: 'rebase',
+    kind: 'lesson',
+    name: 'One straight line',
+    story: '`main` moved on while you worked on `feature`. Put your commit on top of it, without a merge commit.',
+    room: 'lesson',
+    build: () => ({
+      files: [file('fire/ember', 'burn 4'), file('guard/oak', 'block 4')],
+      steps: [
+        run('git switch -c feature'), edit('fire/ember', 'burn 7'), run('git commit -am "hotter"'),
+        run('git switch main'), edit('guard/oak', 'block 6'), run('git commit -am "thicker"'), run('git switch feature'),
+      ],
+      goals: [
+        { say: '`feature` builds on the newest `main`', all: [joined('main'), tip('feature', 'fire/ember', 'burn 7'), tip('feature', 'guard/oak', 'block 6')] },
+        { say: 'There is no merge commit', all: [{ kind: 'straight' }] },
+      ],
+      hints: [
+        { when: [on('feature'), joined('main', false), { kind: 'straight' }], say: '`git rebase main` copies your commits onto the end of `main`.', command: 'git rebase main' },
+        { when: [on('main'), { kind: 'straight' }, tip('main', 'fire/ember', 'burn 4')], say: 'A rebase moves the branch you stand on. Go back to `feature`.', command: 'git switch feature' },
+      ],
+    }),
+  },
+  {
+    id: 'reflog',
+    kind: 'lesson',
+    name: 'Nothing is ever lost',
+    story: 'Someone deleted the branch `storm`. Its commit still exists, but no branch leads to it. Give it a name again.',
+    room: 'lesson',
+    build: () => ({
+      files: [file('fire/ember', 'burn 4')],
+      steps: [run('git switch -c storm'), edit('fire/ember', 'burn 9'), run('git commit -am "lightning"'), run('git switch main'), run('git branch -D storm')],
+      goals: [{ say: 'The branch `storm` is back, with its commit', all: [tip('storm', 'fire/ember', 'burn 9')] }],
+      hints: [{ when: [on('main'), count(1)], say: '`git reflog` lists where HEAD has been. `HEAD@{1}` is one step ago.', command: 'git branch storm HEAD@{1}' }],
+    }),
+  },
+  {
+    id: 'rescue',
+    kind: 'lesson',
+    name: 'Off the map',
+    story: 'HEAD is detached, and you committed like that. No branch holds your work. Make one that does.',
+    room: 'lesson',
+    build: () => ({
+      files: [file('fire/ember', 'burn 4')],
+      steps: [run('git checkout --detach'), edit('fire/ember', 'burn 8'), run('git commit -am "drifting"')],
+      goals: [{ say: 'A branch called `rescue` holds your commit', all: [tip('rescue', 'fire/ember', 'burn 8')] }],
+      hints: [
+        { when: [count(2)], say: '`git switch -c` makes a branch right where you are.', command: 'git switch -c rescue' },
+        { when: [on('main'), count(1)], say: 'The reflog still knows your commit. Name it from here.', command: 'git branch rescue HEAD@{1}' },
+      ],
+    }),
+  },
+  {
+    id: 'rewind',
+    kind: 'lesson',
+    name: 'Undo the undo',
+    story: 'Someone ran `git reset --hard HEAD~2` on your branch, and two good commits are gone. Take the branch back to where it was.',
+    room: 'lesson',
+    build: () => ({
+      files: [file('fire/ember', 'burn 4'), file('fire/torch', 'burn 4')],
+      steps: [
+        edit('fire/ember', 'burn 7'), run('git commit -am "good"'), edit('fire/torch', 'burn 8'), run('git commit -am "better"'),
+        run('git reset --hard HEAD~2'),
+      ],
+      goals: [{ say: '`main` has both commits again', all: [tip('main', 'fire/ember', 'burn 7'), tip('main', 'fire/torch', 'burn 8'), count(3)] }],
+      hints: [{ when: [on('main'), count(1)], say: '`HEAD@{1}` is where HEAD was before its last move. Reset to that.', command: 'git reset --hard HEAD@{1}' }],
+    }),
+  },
 ];
 
 const incidents: readonly PuzzleDef[] = [
@@ -408,6 +535,36 @@ const incidents: readonly PuzzleDef[] = [
           { when: [conflict(path), working(path, wanted)], say: 'That\'s what the note says. Stage it.', command: `git add ${path}` },
           { when: [conflict(path), joined('left')], say: `You already have \`left\`, so \`${flag}\` is the line the note asks for.`, command: `git checkout ${flag} ${path}` },
           { when: [paused(), conflict(path, false)], say: 'Nothing is left to settle. Finish the merge.', command: 'git commit --no-edit' },
+        ],
+      };
+    },
+  },
+  // ---- Act 3 ----
+  {
+    id: 'lost',
+    kind: 'incident',
+    name: 'Lost and found',
+    story: 'The branch `feature` was deleted before anyone merged it. Bring it back with every commit it had.',
+    room: 'lost-and-found',
+    build: (pick) => {
+      const work = pick(FIRE);
+      const line = `burn ${pick([6, 7, 8])}`;
+      const [last, message] = pick([['block 7', 'finish the feature'], ['block 8', 'ready to ship']] as const);
+      const since = pick([1, 2]);
+      const later = [run('git commit --allow-empty -m "tidy up"'), run('git commit --allow-empty -m "tidy up more"')].slice(0, since);
+      const back = `HEAD@{${since + 1}}`;
+      return {
+        files: [file(work, 'burn 4'), file('guard/oak', 'block 4')],
+        steps: [
+          run('git switch -c feature'), edit(work, line), run('git commit -am "start the feature"'), edit('guard/oak', last), run(`git commit -am "${message}"`),
+          run('git switch main'), ...later, run('git branch -D feature'),
+        ],
+        goals: [
+          { say: '`feature` exists again, with both of its commits', all: [tip('feature', work, line), tip('feature', 'guard/oak', last)] },
+          { say: '`main` is as you found it', all: [tip('main', work, 'burn 4'), tip('main', 'guard/oak', 'block 4')] },
+        ],
+        hints: [
+          { when: [on('main'), committed(work, 'burn 4')], say: `In \`git reflog\`, "${message}" is \`${back}\`. Point a new branch at it.`, command: `git branch feature ${back}` },
         ],
       };
     },

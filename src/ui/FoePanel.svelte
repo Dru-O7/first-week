@@ -7,7 +7,7 @@
 </script>
 
 {#snippet health(enemy: EnemyView)}
-  <span class="hp">{#if enemy.beaten}down{:else}{#if alone}HP&nbsp;{/if}{enemy.hp}/{enemy.maxHp}{enemy.armour > 0 ? `, armour ${enemy.armour}` : ''}{/if}</span>
+  <span class="hp">{#if enemy.beaten}down{:else}{#if alone}HP&nbsp;{/if}{enemy.hp}/{enemy.maxHp}{enemy.armour > 0 ? `, armour ${enemy.armour}` : ''}{enemy.phases > 1 ? `, phase ${enemy.phase}/${enemy.phases}` : ''}{/if}</span>
 {/snippet}
 
 <section class="panel" aria-label={foe.name}>
@@ -22,7 +22,9 @@
         <div class="bar" aria-hidden="true">
           <div style:transform="scaleX({enemy.hp / enemy.maxHp})" style:transition-duration="{time(300)}ms"></div>
         </div>
-        {#if enemy.waiting && !over}<span class="waiting">merge<span class="from">&nbsp;{enemy.waiting.from}</span>: -{enemy.waiting.damage}</span>{/if}
+        {#if enemy.waiting && !over}<span class="waiting">{#if enemy.waiting.from === 'HEAD'}on no branch{:else}merge<span class="from">&nbsp;{enemy.waiting.from}</span>{/if}: -{enemy.waiting.damage}</span>{/if}
+        {#if alone && !over && enemy.waiting && enemy.waiting.rebased > enemy.waiting.damage}<span class="waiting">rebased first: -{enemy.waiting.rebased}</span>{/if}
+        {#if alone && !over && enemy.waiting && enemy.waiting.hurt > 0}<span class="waiting bugs">its bugs: -{enemy.waiting.hurt} HP a turn</span>{/if}
       </li>
     {/each}
   </ul>
@@ -88,6 +90,9 @@
   .waiting {
     grid-column: 1 / -1;
     color: var(--moss);
+  }
+  .bugs {
+    color: var(--bug);
   }
   .when,
   .rule {

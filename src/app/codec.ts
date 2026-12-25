@@ -40,6 +40,9 @@ const RepoJson = v.object({
       autostash: v.nullable(StashJson),
     }),
   ),
+  rebase: v.nullable(
+    v.object({ branch: v.nullable(text), start: text, onto: text, current: v.nullable(text), todo: list(text), autostash: v.nullable(StashJson) }),
+  ),
 });
 type RepoJson = v.InferOutput<typeof RepoJson>;
 
@@ -51,7 +54,7 @@ function encodeRepo(repo: Repo): RepoJson {
   };
   const tree = (files: Tree): [string, string][] => [...files].map(([path, file]) => [path, keep(file)]);
   const entry = (s: StashEntry): v.InferOutput<typeof StashJson> => ({ label: s.label, base: s.base, index: tree(s.index), workingTree: tree(s.workingTree) });
-  const { inProgress, rerere } = repo;
+  const { inProgress, rebase, rerere } = repo;
   const json = {
     commits: [...repo.commits.values()].map((c) => ({ ...c, parents: [...c.parents], tree: tree(c.tree) })),
     branches: [...repo.branches].map(([a, b]): [string, string] => [a, b]),
@@ -73,6 +76,7 @@ function encodeRepo(repo: Repo): RepoJson {
       })),
       autostash: inProgress.autostash && entry(inProgress.autostash),
     },
+    rebase: rebase && { ...rebase, todo: [...rebase.todo], autostash: rebase.autostash && entry(rebase.autostash) },
   };
   return { versions: [...versions], ...json };
 }
@@ -117,6 +121,14 @@ function decodeRepo(json: RepoJson): Repo {
         path, { ours: ours === null ? null : file(ours), theirs: theirs === null ? null : file(theirs) },
       ])),
     },
+    rebase: json.rebase && {
+      ...json.rebase,
+      start: stored(json.rebase.start),
+      onto: stored(json.rebase.onto),
+      current: json.rebase.current === null ? null : stored(json.rebase.current),
+      todo: json.rebase.todo.map(stored),
+      autostash: json.rebase.autostash && entry(json.rebase.autostash),
+    },
   };
 }
 
@@ -133,9 +145,12 @@ const move = v.variant('kind', [
   v.object({ kind: v.literal('disguise'), line: text }),
   v.object({ kind: v.literal('sabotage'), name: text, line: text, message: text }),
   v.object({ kind: v.literal('crack'), line: text }),
+  v.object({ kind: v.literal('tangle'), path: text, line: text, message: text }),
 ]);
+const moves = v.pipe(list(move), v.minLength(1));
 const enemy = v.object({
-  def: enemyId, branch: text, start: list(text), elite: v.boolean(), maxHp: count, armour: count, moves: v.pipe(list(move), v.minLength(1)),
+  def: enemyId, branch: text, start: list(text), elite: v.boolean(), maxHp: count, armour: count, moves, opens: list(move),
+  phase: count, later: list(v.object({ below: count, moves })), knots: count,
   always: v.nullable(move), regrows: v.boolean(), regrown: count, beaten: v.boolean(), step: count, chill: count, chillSeen: list(text),
 });
 const rules = v.object({ focus: count, files: count, space: count, ci: count, hook: v.boolean(), signed: v.boolean(), foresight: v.boolean() });
@@ -152,6 +167,7 @@ const fight = v.object({
   blockSeen: list(text),
   hidden: list(text),
   disguise: v.nullable(text),
+  mate: v.nullable(v.object({ path: text, line: text, message: text })),
   nextVersion: count,
 });
 const room = v.variant('kind', [
@@ -186,6 +202,7 @@ const core = v.object({
     v.object({ kind: v.literal('camp'), pushed: v.boolean() }),
     v.object({ kind: v.literal('puzzle'), puzzle: v.object({ id: puzzleId, roll: int, repo, hidden: list(text), start: list(text) }) }),
     v.object({ kind: v.literal('dead'), cause, fight }),
+    v.object({ kind: v.literal('release') }),
     v.object({ kind: v.literal('cleared') }),
     v.object({ kind: v.literal('practised') }),
   ]),
@@ -198,7 +215,7 @@ const core = v.object({
 });
 const Run = v.object({ ...core.entries, undo: v.object({ base: core, lines: list(text), used: count }) });
 
-export const SAVE_VERSION = 3; // of a run. Profiles only ever gain optional fields, so theirs stays at 1
+export const SAVE_VERSION = 4; // of a run. Profiles only ever gain optional fields, so theirs stays at 1
 const Save = v.object({ version: v.literal(SAVE_VERSION), seed: text, mode: text, state: Run, commands: list(text) });
 
 export interface SavedRun {

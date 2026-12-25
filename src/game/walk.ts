@@ -1,7 +1,7 @@
-import { currentBranch, executeWords, headTree } from '../engine/index';
+import { currentBranch, executeWords, headId, headTree } from '../engine/index';
 import type { ExecResult, Path, Repo } from '../engine/index';
 import { raiseLine } from './lines';
-import { chosenRoom, deckOf, keepsPaths, lay, save, stagedOn, starsOf } from './map';
+import { chosenRoom, deckOf, isBehind, keepsPaths, lay, onlyPulls, save, stagedOn, starsOf } from './map';
 import { MODES, REST, SHARPEN } from './modes';
 import { isSolved } from './puzzle';
 import { enterRoom, finishPuzzle, openFork, step, takeReward } from './rooms';
@@ -21,10 +21,11 @@ export const didChange = (before: Repo, after: Repo): boolean => before !== afte
 
 /** What the dungeon won't let a map command do, whatever the room. */
 function mapRefusal(core: RunCore, after: Repo): Refusal | null {
-  if (!keepsPaths(core.map, after)) return 'path-fixed';
   const { kind } = core.phase;
+  if (!keepsPaths(core.map, after) && !(kind === 'camp' && onlyPulls(core.map, after))) return kind === 'camp' && isBehind(core.map) ? 'pull-only' : 'path-fixed';
   if (kind !== 'camp' && after.origin !== core.map.origin) return 'no-connection';
   if (kind !== 'camp' && stagedOn(after).removed.length > 0) return 'only-at-camp';
+  if (kind === 'release' && (currentBranch(after) !== currentBranch(core.map) || after.index !== core.map.index)) return 'tag-first';
   if (kind !== 'fork' && currentBranch(after) !== currentBranch(core.map)) return 'stay-here';
   return null;
 }
@@ -51,6 +52,14 @@ function leaveCamp(core: RunCore, events: readonly GameEvent[]): Step {
   return { ...next, events: [...events, ...next.events] };
 }
 
+/** The other adventurer's file joins the deck, and counts as new, like anything else that was found. */
+function welcomeGift(before: RunCore, core: RunCore, event: GameEvent): Step {
+  const old = deckOf(before.map).map(({ path }) => path);
+  const found = deckOf(core.map).filter(({ path }) => !old.includes(path));
+  const events = found.map(({ path, line }): GameEvent => ({ type: 'took', path, line }));
+  return step({ ...core, fresh: [...core.fresh, ...found.map(({ path }) => path)] }, [event, ...events]);
+}
+
 function atCamp(before: RunCore, core: RunCore, line: string, event: GameEvent, ok: boolean): Step {
   if (core.phase.kind !== 'camp') return step(core, [event], ok);
   const { removed } = stagedOn(core.map);
@@ -61,10 +70,17 @@ function atCamp(before: RunCore, core: RunCore, line: string, event: GameEvent, 
     if (!deckOf(before.map).some((file) => file.path === path)) return refused(before, line, 'not-in-deck');
     return leaveCamp({ ...core, map: save(core.map, `Drop ${path}`) }, [event, { type: 'dropped-file', path }]);
   }
+  if (isBehind(before.map) && !isBehind(core.map)) return welcomeGift(before, core, event);
   const pushed = core.map.origin?.get('main') === core.map.branches.get('main');
   if (!pushed || core.phase.pushed) return step(core, [event], ok);
   const stars = starsOf(core.map).pushed - starsOf(before.map).pushed;
   return step({ ...core, phase: { kind: 'camp', pushed } }, [event, { type: 'banked', stars }], ok);
+}
+
+/** The last command of a winning run gives it a tag. */
+function atRelease(core: RunCore, event: GameEvent, ok: boolean): Step {
+  const tagged = [...core.map.tags.values()].includes(headId(core.map));
+  return tagged ? step({ ...core, phase: { kind: 'cleared' } }, [event, { type: 'cleared' }], false, true) : step(core, [event], ok);
 }
 
 export function walkMap(content: Content, core: RunCore, words: readonly string[], line: string): Step {
@@ -75,6 +91,7 @@ export function walkMap(content: Content, core: RunCore, words: readonly string[
   const next = { ...core, map: result.repo };
   if (core.phase.kind === 'fork') return atFork(content, next, event, result.ok);
   if (core.phase.kind === 'reward') return atReward(content, core, next, line, event, result.ok);
+  if (core.phase.kind === 'release') return atRelease(next, event, result.ok);
   return atCamp(core, next, line, event, result.ok);
 }
 

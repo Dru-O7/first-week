@@ -1,9 +1,10 @@
-import { commitById, commitChanges, conflictsOf, currentBranch, headCommit, headId, headTree, reachable, statusOf } from '../engine/index';
+import { commitById, commitChanges, conflictsOf, currentBranch, headCommit, headId, headTree, reachable, statusOf, unfetched } from '../engine/index';
 import type { CommitId, FileVersion, InProgress, Path, Repo } from '../engine/index';
 import { bugsIn } from './combat';
-import { enemyDef, enemyHp, nextMove, waitingDamage } from './fight';
+import { armourOf, enemyDef, enemyHp, goodPick, lostCommit, nextMove, runWords, waitingFrom } from './fight';
+import type { LooseCommit, Waiting } from './fight';
 import { effect, folderOf } from './lines';
-import { deckOf, relicAt, starsOf } from './map';
+import { deckOf, isBehind, relicAt, starsOf } from './map';
 import { MODES, strikeStrength } from './modes';
 import { goalsOf, hintOf, puzzleDef } from './puzzle';
 import type { GoalFact } from './puzzle';
@@ -27,11 +28,17 @@ export interface FileFact {
 
 export type Intent =
   | { readonly kind: 'strike'; readonly strength: number; readonly loss: number } // loss: HP after chill and block
-  | { readonly kind: 'git'; readonly command: string }
+  | { readonly kind: 'git'; readonly command: string; readonly works: boolean; readonly heals: number } // works: false when Git would refuse it
   | { readonly kind: 'drop'; readonly name: string; readonly hurt: number }
   | { readonly kind: 'disguise'; readonly hurt: number }
   | { readonly kind: 'sabotage'; readonly name: string; readonly hurt: number }
-  | { readonly kind: 'crack'; readonly hurt: number };
+  | { readonly kind: 'crack'; readonly hurt: number }
+  | { readonly kind: 'tangle'; readonly path: Path; readonly works: boolean };
+
+/** Commits on another branch, and what they'd do in the enemy's. `from` is HEAD when it's detached. */
+export interface WaitingFact extends Waiting {
+  readonly from: string;
+}
 
 export interface EnemyFact {
   readonly id: string;
@@ -47,7 +54,12 @@ export interface EnemyFact {
   readonly always: Intent | null; // what it also does every turn
   readonly locked: boolean; // its branch is protected
   readonly regrows: boolean;
-  readonly waiting: { readonly from: string; readonly damage: number } | null; // what merging the best other branch would do
+  readonly knots: number; // extra armour for each merge commit
+  readonly phase: number;
+  readonly phases: number;
+  readonly waiting: WaitingFact | null; // the best other branch to merge
+  readonly pick: LooseCommit | null; // the best single commit, when that branch also holds bugs
+  readonly lost: LooseCommit | null; // useful commits that only the reflog still knows
 }
 
 export interface BugFact {
@@ -94,11 +106,13 @@ export interface Situation {
   readonly branch: string | null; // null when HEAD is detached
   readonly home: string; // where the player started
   readonly incoming: number; // HP that every announced strike together will cost
-  readonly paused: InProgress['kind'] | null;
+  readonly paused: InProgress['kind'] | null; // 'rebase' for as long as one goes on
+  readonly branches: readonly string[];
+  readonly news: number; // commits a teammate pushed that nobody has fetched
   readonly stashes: number;
   readonly options: readonly Room[];
   readonly offers: readonly Offer[]; // lying on the floor after a fight
-  readonly camp: { readonly pushed: boolean; readonly stars: number; readonly deck: readonly DeckFile[] } | null; // stars not banked yet
+  readonly camp: { readonly pushed: boolean; readonly behind: boolean; readonly stars: number; readonly deck: readonly DeckFile[] } | null; // stars not banked yet
   readonly puzzle: PuzzleFact | null;
   readonly forecast: CommitForecast | null; // what a commit would do right now
 }
@@ -131,14 +145,16 @@ function filesOf(fight: Desk): readonly FileFact[] {
   ];
 }
 
-function readIntent(run: RunState, move: Move, softened: number): Intent {
+function readIntent(run: RunState, fight: FightState, enemy: EnemyState, move: Move, softened: number): Intent {
   switch (move.kind) {
     case 'strike': {
       const strength = strikeStrength(run.mode, move.amount);
       return { kind: 'strike', strength, loss: Math.max(0, strength - softened) };
     }
-    case 'git':
-      return move;
+    case 'git': {
+      const { ok, repo } = runWords(fight.repo, move.command);
+      return { ...move, works: ok, heals: Math.max(0, enemyHp(fight, repo, enemy) - enemyHp(fight, fight.repo, enemy)) };
+    }
     case 'drop':
       return { kind: 'drop', name: move.name, hurt: effect(move.line, 'hurt') };
     case 'disguise':
@@ -147,14 +163,19 @@ function readIntent(run: RunState, move: Move, softened: number): Intent {
       return { kind: 'sabotage', name: move.name, hurt: effect(move.line, 'hurt') };
     case 'crack':
       return { kind: 'crack', hurt: effect(move.line, 'hurt') };
+    case 'tangle':
+      return { kind: 'tangle', path: move.path, works: currentBranch(fight.repo) !== enemy.branch };
   }
 }
 
 function waitingFor(fight: FightState, enemy: EnemyState): EnemyFact['waiting'] {
-  const others = [...fight.repo.branches.keys()].filter((name) => name !== enemy.branch);
-  const waiting = others.map((from) => ({ from, damage: waitingDamage(fight, enemy, from) }));
-  const best = waiting.reduce((top, next) => (next.damage > top.damage || (next.damage === top.damage && next.from === fight.home) ? next : top), { from: '', damage: 0 });
-  return best.damage > 0 ? best : null;
+  const { branches, tracking, head } = fight.repo;
+  const remote = [...tracking.keys()].map((name) => `origin/${name}`);
+  const others = [...branches.keys(), ...remote, ...(head.kind === 'detached' ? ['HEAD'] : [])].filter((name) => name !== enemy.branch);
+  const waiting = others.map((from): WaitingFact => ({ from, ...waitingFrom(fight, enemy, from) })).filter(({ rebased }) => rebased > 0);
+  const [first, ...rest] = waiting;
+  if (!first) return null;
+  return rest.reduce((top, next) => (next.rebased > top.rebased || (next.rebased === top.rebased && next.from === fight.home) ? next : top), first);
 }
 
 /** Enemies strike one after another, so the first ones use up the block. */
@@ -163,15 +184,19 @@ function enemiesOf(content: Content, run: RunState, fight: FightState): readonly
   return fight.enemies.map((enemy) => {
     const def = enemyDef(content, enemy.def);
     const next = nextMove(enemy);
-    const intent = readIntent(run, next, enemy.chill + block);
+    const intent = readIntent(run, fight, enemy, next, enemy.chill + block);
+    const waiting = waitingFor(fight, enemy);
     if (!enemy.beaten && intent.kind === 'strike') block = Math.max(0, block - Math.max(0, intent.strength - enemy.chill));
     return {
-      id: def.id, name: def.body ?? def.name, branch: enemy.branch, armour: enemy.armour, maxHp: enemy.maxHp, beaten: enemy.beaten, elite: enemy.elite,
+      id: def.id, name: def.body ?? def.name, branch: enemy.branch, armour: armourOf(fight.repo, enemy), maxHp: enemy.maxHp, beaten: enemy.beaten, elite: enemy.elite,
       hp: enemyHp(fight, fight.repo, enemy),
       next: intent,
-      always: enemy.always && readIntent(run, enemy.always, 0),
-      locked: fight.locked.includes(enemy.branch), regrows: enemy.regrows, waiting: waitingFor(fight, enemy),
-      then: fight.rules.foresight ? readIntent(run, nextMove(enemy, 1), next.kind === 'strike' ? 0 : enemy.chill) : null,
+      always: enemy.always && readIntent(run, fight, enemy, enemy.always, 0),
+      knots: enemy.knots, phase: enemy.phase, phases: enemy.phase + enemy.later.length,
+      locked: fight.locked.includes(enemy.branch), regrows: enemy.regrows, waiting,
+      pick: waiting && waiting.hurt > 0 ? goodPick(fight, enemy) : null,
+      lost: enemy.beaten ? null : lostCommit(fight, enemy),
+      then: fight.rules.foresight ? readIntent(run, fight, enemy, nextMove(enemy, 1), next.kind === 'strike' ? 0 : enemy.chill) : null,
     };
   });
 }
@@ -210,7 +235,7 @@ export function preview(content: Content, run: RunState, line: string): Preview 
 /** The most that new commits could do to an enemy on another branch. */
 function damageElsewhere(before: FightState, events: readonly GameEvent[], after: FightState | null): number {
   if (!after || events.some((event) => event.type === 'hit')) return 0;
-  const gain = after.enemies.map((enemy) => (waitingFor(after, enemy)?.damage ?? 0) - (waitingFor(before, enemy)?.damage ?? 0));
+  const gain = after.enemies.map((enemy) => (waitingFor(after, enemy)?.rebased ?? 0) - (waitingFor(before, enemy)?.rebased ?? 0));
   return Math.max(0, ...gain);
 }
 
@@ -237,13 +262,17 @@ function puzzleFact(content: Content, puzzle: PuzzleState): PuzzleFact {
   return { id, kind, name, story, goals: goalsOf(content, puzzle), hint: hintOf(content, puzzle) };
 }
 
+/** A rebase goes on after its conflict is solved, until `--continue` ends it. */
+export const pausedKind = ({ inProgress, rebase }: Repo): InProgress['kind'] | null =>
+  rebase && (inProgress === null || inProgress.kind === 'stash') ? 'rebase' : (inProgress?.kind ?? null);
+
 /** Everything the Duck, the help text and the screen need to know, already worked out. */
 export function situationOf(content: Content, run: RunState): Situation {
   const { phase, map } = run;
   if (phase.kind === 'fight' || phase.kind === 'dead') return fightSituation(content, run, phase.fight, phase.kind);
   const between: Situation = {
     phase: phase.kind, act: run.act, home: 'main', incoming: 0, stashes: 0, hp: run.hp, maxHp: MODES[run.mode].hp, beaten: run.beaten.length, turn: 0, focus: 0, block: 0,
-    files: [], bugs: [], enemies: [], paused: null, forecast: null, branch: currentBranch(map), options: [], offers: [], camp: null, puzzle: null,
+    files: [], bugs: [], enemies: [], branches: [], news: 0, paused: null, forecast: null, branch: currentBranch(map), options: [], offers: [], camp: null, puzzle: null,
   };
   switch (phase.kind) {
     case 'fork':
@@ -257,12 +286,12 @@ export function situationOf(content: Content, run: RunState): Situation {
     }
     case 'camp': {
       const { total, pushed } = starsOf(map);
-      return { ...between, camp: { pushed: phase.pushed, stars: total - pushed, deck: deckOf(map) } };
+      return { ...between, camp: { pushed: phase.pushed, behind: isBehind(map), stars: total - pushed, deck: deckOf(map) } };
     }
     case 'puzzle': {
       const { puzzle } = phase;
       const { repo } = puzzle;
-      return { ...between, files: filesOf(puzzle), branch: currentBranch(repo), paused: repo.inProgress?.kind ?? null, stashes: repo.stash.length, puzzle: puzzleFact(content, puzzle) };
+      return { ...between, files: filesOf(puzzle), branch: currentBranch(repo), paused: pausedKind(repo), stashes: repo.stash.length, puzzle: puzzleFact(content, puzzle) };
     }
     default:
       return between;
@@ -287,7 +316,9 @@ export function fightSituation(content: Content, run: RunState, fight: FightStat
     bugs: headBugs(fight.repo),
     enemies,
     branch: currentBranch(fight.repo),
-    paused: fight.repo.inProgress?.kind ?? null,
+    paused: pausedKind(fight.repo),
+    branches: [...fight.repo.branches.keys()],
+    news: unfetched(fight.repo).size,
     options: [],
     offers: [],
     camp: null,

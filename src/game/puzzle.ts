@@ -1,4 +1,4 @@
-import { conflictsOf, createRepo, currentBranch, editFiles, execute, headCommit, headId, isAncestor, reachable } from '../engine/index';
+import { commitElsewhere, conflictsOf, createRepo, currentBranch, editFiles, execute, headCommit, headId, isAncestor, reachable } from '../engine/index';
 import type { FileVersion, Repo } from '../engine/index';
 import { pickOne } from './random';
 import type { Check, Content, Pick1, PuzzleDef, PuzzleHint, PuzzleId, PuzzlePlan, PuzzleState } from './types';
@@ -27,11 +27,13 @@ export function startPuzzle(content: Content, id: PuzzleId, roll: number): Puzzl
     next += 1;
     return { id: `p${next}`, line };
   };
-  let repo = createRepo(new Map(plan.files.map(({ path, line }) => [path, version(line)])), 'first version');
+  let repo = createRepo(new Map(plan.files.map(({ path, line }) => [path, version(line)])), 'first version', { origin: plan.remote ?? false });
   const hidden: string[] = [];
   for (const step of plan.steps) {
     if (step.kind === 'run') {
       repo = execute(repo, step.line).repo;
+    } else if (step.kind === 'mate') {
+      repo = commitElsewhere(repo, 'main', new Map([[step.path, version(step.line)]]), step.message, 'teammate');
     } else {
       const file = version(step.line);
       if (step.hidden) hidden.push(file.id);
@@ -41,7 +43,9 @@ export function startPuzzle(content: Content, id: PuzzleId, roll: number): Puzzl
   return { id, roll, repo, hidden, start: [...repo.commits.keys()] };
 }
 
-type Across = Extract<Check, { kind: 'on' | 'tip' | 'joined' | 'conflict' | 'paused' | 'stashed' | 'commits' }>;
+const isPaused = (repo: Repo): boolean => repo.inProgress !== null || repo.rebase !== null;
+
+type Across = Extract<Check, { kind: 'on' | 'tip' | 'joined' | 'conflict' | 'paused' | 'stashed' | 'commits' | 'straight' | 'fetched' }>;
 
 /** Checks that look further than the current commit and the working tree. */
 function holdsAcross(repo: Repo, check: Across): boolean {
@@ -57,11 +61,15 @@ function holdsAcross(repo: Repo, check: Across): boolean {
     case 'conflict':
       return conflictsOf(repo).has(check.path) === check.is;
     case 'paused':
-      return (repo.inProgress !== null) === check.is;
+      return isPaused(repo) === check.is;
     case 'stashed':
       return repo.stash.length === check.count;
     case 'commits':
       return reachable(repo, headId(repo)).length === check.count;
+    case 'straight':
+      return reachable(repo, headId(repo)).every(({ parents }) => parents.length < 2);
+    case 'fetched':
+      return (repo.tracking.get('main') === repo.origin?.get('main')) === check.is;
   }
 }
 
@@ -99,7 +107,7 @@ export const goalsOf = (content: Content, puzzle: PuzzleState): readonly GoalFac
   planOf(content, puzzle).goals.map(({ say, all }) => ({ say, done: allHold(puzzle, all) }));
 
 export const isSolved = (content: Content, puzzle: PuzzleState): boolean =>
-  puzzle.repo.inProgress === null && goalsOf(content, puzzle).every(({ done }) => done);
+  !isPaused(puzzle.repo) && goalsOf(content, puzzle).every(({ done }) => done);
 
 /** The next step from here, or null when the way back is easier. */
 export const hintOf = (content: Content, puzzle: PuzzleState): PuzzleHint | null =>

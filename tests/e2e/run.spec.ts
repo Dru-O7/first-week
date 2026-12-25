@@ -1,12 +1,13 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { encodeRun } from '../../src/app/codec';
-import { Player, act2 } from '../fights/helpers';
+import { Player, act2, act3, king, tagged } from '../fights/helpers';
 import { box, checkScreen, type } from './helpers';
 
 const phase = async (page: Page): Promise<string> => {
   const shown = async (name: string | RegExp): Promise<boolean> => page.getByRole('heading', { name }).isVisible();
-  if (await shown('Act 2 cleared')) return 'cleared';
+  if (await shown('v1.0 is out')) return 'cleared';
+  if (await shown('One command left')) return 'release';
   if (await shown('You fell')) return 'fell';
   if (await shown('On the floor')) return 'reward';
   if (await shown('A camp, with a line to origin')) return 'camp';
@@ -63,18 +64,21 @@ async function resume(page: Page, player: Player): Promise<void> {
 }
 
 const hydra = Player.in({ kind: 'boss', branch: 'hydra-lake', enemy: 'hydra' }, { act: 1, mode: 'guided' });
-const ACT_2: readonly (readonly [string, Player, string])[] = [
+const strong = [{ path: 'fire/meteor', line: 'burn 8' }, { path: 'fire/comet', line: 'burn 7' }, { path: 'fire/lava', line: 'burn 7' }, { path: 'guard/bastion', line: 'block 8' }, { path: 'guard/tower', line: 'block 8' }];
+const FIGHTS: readonly (readonly [string, Player, string])[] = [
   ...(['bats', 'reaper', 'saboteur', 'knight'] as const).map((enemy) => [enemy, act2(enemy, { mode: 'guided' }), 'reward'] as const),
-  ['hydra', hydra, 'cleared'],
+  ['hydra', hydra, 'fork'],
+  ...(['magpie', 'tide', 'spaghetti', 'pruner'] as const).map((enemy) => [enemy, act3(enemy, { mode: 'guided' }), 'reward'] as const),
+  ['king', Player.in(king, { act: 2, mode: 'guided', seed: 'A', files: strong }), 'release'],
 ];
 
-for (const [enemy, player, end] of ACT_2) {
+for (const [enemy, player, end] of FIGHTS) {
   test(`the ${enemy} can be beaten by following the Duck`, async ({ page }) => {
-    test.setTimeout(60_000);
+    test.setTimeout(90_000);
     page.on('pageerror', (error) => expect(error).toBeNull());
     await resume(page, player);
     const checked = new Set<string>();
-    for (let i = 0; i < 80; i += 1) {
+    for (let i = 0; i < 200; i += 1) {
       await page.keyboard.press('Shift');
       const now = await phase(page);
       const kind = now !== 'fight' ? now : (await page.locator('.conflict').first().isVisible()) ? 'conflict' : (await page.locator('.stash').isVisible()) ? 'stash' : 'fight';
@@ -109,6 +113,32 @@ test('the text view tells an Act 2 fight in words', async ({ page }) => {
   await page.keyboard.press('Escape');
   await expect(page.getByText(/^Mirror Knight on mirror, which is protected: HP 45 of 45\. Merging main would do \d+ damage\.$/).first()).toBeVisible();
   await checkScreen(page, 'text view of a group');
+});
+
+test('a camp where someone pushed first: push, pull, push again', async ({ page }) => {
+  await resume(page, Player.in({ kind: 'camp', branch: 'harbour-camp' }, { act: 2, mode: 'guided' }));
+  await checkScreen(page, 'a camp that is behind');
+  const run = page.getByRole('button', { name: 'Run', exact: true });
+  await type(page, 'git push');
+  await expect(page.getByText('Someone pushed before you.').first()).toBeVisible();
+  await page.locator('main').getByRole('button', { name: 'git pull' }).click();
+  await run.click();
+  await page.locator('main').getByRole('button', { name: 'git push' }).click();
+  await run.click();
+  await expect(page.getByRole('heading', { name: 'Do one thing before you go' })).toBeVisible();
+});
+
+test('the last command of a run is a tag, and the victory screen shows it', async ({ page }) => {
+  page.on('pageerror', (error) => expect(error).toBeNull());
+  await resume(page, tagged(''));
+  await checkScreen(page, 'release');
+  await page.locator('main').getByRole('button', { name: 'git tag v1.0' }).click();
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'v1.0 is out' })).toBeVisible();
+  await expect(page.getByText('(tag: v1.0)')).toBeVisible();
+  await checkScreen(page, 'victory');
+  await page.getByRole('button', { name: 'Start another run' }).click();
+  await expect(page.getByRole('button', { name: 'End turn' })).toBeVisible();
 });
 
 test('rewards, camps and doors work by tapping alone', async ({ page, isMobile }) => {

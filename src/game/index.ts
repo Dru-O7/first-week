@@ -9,8 +9,8 @@ export { goalRepo, planOf, startPuzzle } from './puzzle';
 export type { GoalFact } from './puzzle';
 export { relicDef } from './relics';
 export { NEW_PLAYER, canUndo, dispatch, startRun } from './run';
-export { fightSituation, preview, situationOf } from './situation';
-export type { BugFact, CommitForecast, EnemyFact, FileFact, Intent, Offer, Preview, PuzzleFact, Situation } from './situation';
+export { fightSituation, pausedKind, preview, situationOf } from './situation';
+export type { BugFact, CommitForecast, EnemyFact, FileFact, Intent, Offer, Preview, PuzzleFact, Situation, WaitingFact } from './situation';
 // What the app layer needs from the engine, which it can't import itself.
-export { COMMAND_NAMES, closest, conflictsOf, currentBranch, headId, quoteWords, reachable, tokenize } from '../engine/index';
-export type { Commit, CommitId, Conflict, FileVersion, GitProblem, Head, InProgress, Path, Repo, StashEntry, Tree, VersionId } from '../engine/index';
+export { COMMAND_NAMES, closest, conflictsOf, currentBranch, headId, quoteWords, reachable, tokenize, unfetched } from '../engine/index';
+export type { Commit, CommitId, Conflict, FileVersion, GitProblem, Head, InProgress, Path, Rebase, Repo, StashEntry, Tree, VersionId } from '../engine/index';

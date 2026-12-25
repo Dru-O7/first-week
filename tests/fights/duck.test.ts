@@ -37,7 +37,7 @@ function follow(seed: string, mode: Mode): Result {
 const follows = (mode: Mode, runs: number): readonly Result[] => Array.from({ length: runs }, (_, i) => follow(`DUCK-${i}`, mode));
 
 describe('the Duck', () => {
-  test('gets a player who only follows it through both acts in Guided', () => {
+  test('gets a player who only follows it through all three acts in Guided', () => {
     const results = follows('guided', 300);
     const cleared = results.filter((r) => r.end === 'cleared');
     const mean = (pick: (r: Result) => number): string => (cleared.reduce((sum, r) => sum + pick(r), 0) / cleared.length).toFixed(1);

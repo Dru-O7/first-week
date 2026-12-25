@@ -31,7 +31,12 @@
       {camp.stars === 0 ? 'Every star you have is already pushed.' : `You carry ${camp.stars} ${camp.stars === 1 ? 'star' : 'stars'} that only ${camp.stars === 1 ? 'exists' : 'exist'} down here.`}
       Push first, then rest or work on your deck.
     </p>
-    <button type="button" class="main" onclick={() => onfill('git push')}>git push</button>
+    {#if camp.behind}
+      <p>Another adventurer camped here first and pushed a file of theirs, so Git won't take your push yet. Pull it in. The file joins your deck.</p>
+      <button type="button" class="main" onclick={() => onfill('git pull')}>git pull</button>
+    {:else}
+      <button type="button" class="main" onclick={() => onfill('git push')}>git push</button>
+    {/if}
   {/if}
 </section>
 

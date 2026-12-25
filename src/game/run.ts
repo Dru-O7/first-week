@@ -1,7 +1,7 @@
 import { COMMAND_NAMES, closest, currentBranch, executeWords, headId, quoteWords, tokenize } from '../engine/index';
 import type { Path, Repo } from '../engine/index';
 import { newBugs } from './combat';
-import { breaksProtection, enemyDef, endTurn, focusCost, settle, startTurn, unmask, waitingDamage } from './fight';
+import { breaksProtection, enemyDef, endTurn, focusCost, settle, startTurn, unmask, waitingFrom } from './fight';
 import { relicsOf, startMap } from './map';
 import { FOCUS, MAX_LINE, MAX_MESSAGE, MODES } from './modes';
 import { planAct } from './plan';
@@ -96,7 +96,7 @@ function deathCause(core: RunCore, fight: FightState, events: readonly GameEvent
   const here = currentBranch(fight.repo);
   const standing = fight.enemies.filter((enemy) => !enemy.beaten);
   const adrift = here === null && ![...fight.repo.branches.values()].includes(headId(fight.repo));
-  const missed = adrift || standing.some((enemy) => here !== null && enemy.branch !== here && waitingDamage(fight, enemy, here) > 0);
+  const missed = adrift || standing.some((enemy) => here !== null && enemy.branch !== here && waitingFrom(fight, enemy, here).damage > 0);
   const away = !missed || standing.some((enemy) => enemy.branch === here) ? null : (here ?? 'a detached HEAD');
   const recent = fight.turn - core.lost.turn <= 1 ? core.lost : NOTHING_LOST;
   return { enemy: fight.enemies[0]?.def ?? '', by: strikes.length > 0 ? 'strike' : 'bugs', strength, away, stood: standing[0]?.branch ?? 'main', lost: recent.lost, lostTo: recent.lostTo };

@@ -56,6 +56,16 @@ export interface InProgress {
   readonly autostash: StashEntry | null; // restored once this is over
 }
 
+/** A rebase that has started and isn't over. Like Git, it outlives the conflict that paused it. */
+export interface Rebase {
+  readonly branch: string | null; // the branch that is being moved, or null when HEAD was detached
+  readonly start: CommitId; // where it was, which is what --abort goes back to
+  readonly onto: CommitId;
+  readonly current: CommitId | null; // the commit it stopped at
+  readonly todo: readonly CommitId[]; // still to be copied, oldest first
+  readonly autostash: StashEntry | null;
+}
+
 /** Git's memory of solved conflicts (`rerere.enabled` and `rerere.autoupdate`). Keys hold both lines. */
 export interface Rerere {
   readonly open: ReadonlyMap<Path, string>; // conflicts that nobody has solved yet
@@ -74,8 +84,9 @@ export interface Repo {
   readonly stash: readonly StashEntry[];
   readonly reflog: readonly ReflogEntry[]; // newest first
   readonly inProgress: InProgress | null;
+  readonly rebase: Rebase | null;
   readonly ignore: readonly string[]; // patterns such as *.bug, as in .gitignore
-  readonly autostash: boolean; // merge.autostash
+  readonly autostash: boolean; // merge.autostash and rebase.autostash
   readonly rerere: Rerere | null; // null when it's turned off
 }
 
@@ -111,13 +122,19 @@ export type GitProblem =
   | { readonly kind: 'unrelated-histories' }
   | { readonly kind: 'empty-revert' }
   | { readonly kind: 'revert-merge' }
+  | { readonly kind: 'empty-pick' }
+  | { readonly kind: 'pick-merge' }
+  | { readonly kind: 'not-clean'; readonly command: 'rebase' | 'pull'; readonly staged: boolean }
+  | { readonly kind: 'rebase-goes-on' }
+  | { readonly kind: 'no-tracking'; readonly branch: string | null; readonly command: 'rebase' | 'pull' }
+  | { readonly kind: 'tag-exists'; readonly name: string }
   | { readonly kind: 'rm-has-changes'; readonly path: Path }
   | { readonly kind: 'push-rejected' }
   | { readonly kind: 'no-remote' }
   | { readonly kind: 'no-upstream'; readonly branch: string }
   | { readonly kind: 'detached-push' };
 
-export type OverwriteCause = 'checkout' | 'merge' | 'revert' | 'stash';
+export type OverwriteCause = 'checkout' | 'merge' | 'revert' | 'cherry-pick' | 'rebase' | 'stash';
 
 export interface ExecResult {
   readonly repo: Repo; // the same reference when nothing changed

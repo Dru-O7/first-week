@@ -75,7 +75,8 @@ function createAndSwitch(repo: Repo, name: string, start: string | undefined): E
 
 /** Why `git switch` won't leave: something is paused, or a conflict is in the way. */
 function stuck(repo: Repo, staysHere: boolean): ExecResult | null {
-  const operation = repo.inProgress?.kind ?? 'stash';
+  const paused = repo.inProgress?.kind ?? 'stash';
+  const operation = paused === 'stash' && repo.rebase ? 'rebase' : paused;
   if (operation === 'stash') return staysHere ? null : unresolvedFirst(repo);
   return fail(repo, { kind: 'in-progress', operation }, `fatal: cannot switch branch while ${OPERATION[operation]}`);
 }
@@ -91,9 +92,10 @@ function switchParsed(repo: Repo, { flags, values, args }: Parsed): ExecResult {
   const name = typed === '-' ? (previousPlace(repo) ?? '@{-1}') : typed;
   const target = repo.branches.get(name);
   if (target !== undefined) return toBranch(repo, name, target);
+  const kind = repo.tags.has(name) ? 'tag' : name.startsWith('origin/') ? 'remote branch' : 'commit';
   return resolveRevision(repo, name) === null
     ? fail(repo, { kind: 'bad-revision', name }, `fatal: invalid reference: ${name}`)
-    : fail(repo, { kind: 'needs-detach', name }, `fatal: a branch is expected, got commit '${name}'`, 'hint: If you want to detach HEAD at the commit, try again with the --detach option.');
+    : fail(repo, { kind: 'needs-detach', name }, `fatal: a branch is expected, got ${kind} '${name}'`, 'hint: If you want to detach HEAD at the commit, try again with the --detach option.');
 }
 
 export const switchTo: Command = (repo, words) => {
@@ -111,7 +113,7 @@ function unresolvedFirst(repo: Repo): ExecResult | null {
 }
 
 function checkoutPlace(repo: Repo, typed: string): ExecResult | null {
-  if (typed === 'HEAD' || typed === '@') return unresolvedFirst(repo) ?? done(repo);
+  if (typed === 'HEAD' || typed === '@') return unresolvedFirst(repo) ?? done(repo.inProgress ? forgetPaused(repo) : repo);
   const name = typed === '-' ? (previousPlace(repo) ?? '@{-1}') : typed;
   const branch = repo.branches.get(name);
   if (branch === undefined && resolveRevision(repo, name) === null) return null;
@@ -158,7 +160,7 @@ function deleteBranches(repo: Repo, names: readonly string[], force: boolean): E
   const output: string[] = [];
   for (const name of names) {
     const target = next.branches.get(name);
-    if (currentBranch(repo) === name) {
+    if (currentBranch(repo) === name || repo.rebase?.branch === name) {
       return { ...fail(next, { kind: 'branch-in-use', name }, `error: cannot delete branch '${name}' used by worktree at '/dungeon'`) };
     }
     if (target === undefined) return fail(next, { kind: 'bad-revision', name }, `error: branch '${name}' not found`);
@@ -221,7 +223,7 @@ function resetCommit(repo: Repo, target: CommitId, mode: ResetMode, name: string
   }
   const { tree, message } = commitById(repo, target);
   const moved = moveHead(repo, target, `reset: moving to ${name}`);
-  if (mode === 'soft') return done(moved);
+  if (mode === 'soft') return done(forgetPaused(moved));
   if (mode === 'mixed') {
     const next = { ...forgetPaused(moved), index: tree };
     return done(next, unstagedLines(next));

@@ -37,10 +37,16 @@ export const meaningOf = (word: string): string => GLOSSARY.find((entry) => entr
 
 export const tellMove = ({ when, who, label, effect }: ForeseenMove): string => plain(`${when}${who === null ? '' : `, from ${who}`}: ${label}. ${effect}`);
 
-export function tellEnemy({ name, branch, locked, beaten, hp, maxHp, armour, waiting }: EnemyView): string {
+export function tellEnemy({ name, branch, locked, beaten, hp, maxHp, armour, phase, phases, waiting }: EnemyView): string {
   const place = `${name} on ${branch}${locked ? ', which is protected' : ''}`;
   if (beaten) return `${place}: beaten.`;
-  return `${place}: HP ${hp} of ${maxHp}${armour > 0 ? `, armour ${armour}` : ''}.${waiting ? ` Merging ${waiting.from} would do ${waiting.damage} damage.` : ''}`;
+  const parts = [`HP ${hp} of ${maxHp}`, armour > 0 ? `armour ${armour}` : '', phases > 1 ? `phase ${phase} of ${phases}` : ''].filter(Boolean).join(', ');
+  return `${place}: ${parts}.${waiting ? ` ${tellWaiting(waiting)}` : ''}`;
+}
+
+function tellWaiting({ from, damage, rebased, hurt }: NonNullable<EnemyView['waiting']>): string {
+  const extra = [rebased > damage ? `${rebased} if it is rebased first` : '', hurt > 0 ? `its bugs would cost ${hurt} HP a turn` : ''].filter(Boolean).join(', and ');
+  return `Merging ${from === 'HEAD' ? 'the commits on no branch' : from} would do ${damage} damage${extra === '' ? '' : `, ${extra}`}.`;
 }
 
 /** The fight in sentences, for the live region. */

@@ -13,11 +13,10 @@ Choices made where [prd.md](prd.md) leaves something open, and places where the 
 
 - **`InProgress` has no `before` snapshot.** The PRD's sketch sends `--abort` back to a stored copy of the repository. Real `git merge --abort` keeps changes made to other files during the merge, so the engine does what Git does. `InProgress` holds the other commit and the default message instead.
 - **`ExecResult` has two extra fields.** `problem` says why a command was refused, so help text never has to parse Git's wording. `shown` lists the file versions a command printed, so the Mimic can be unmasked by anything that shows the real line, not only by `git diff`.
-- **Act 3 commands aren't in yet** (`cherry-pick`, `rebase`, `fetch`, `pull`, `tag`). Until then they get the "real command, but this dungeon doesn't use it" reply.
 - **A branch counts as having an upstream when `origin` has a branch with the same name.** Real Git stores this separately.
 - **Extra forms that came cheaply:** `git commit <path>`, `git restore --source`, `git reset <path>`, `git merge --no-ff` and `--ff-only`. The parity test covers them.
 - **`git revert` takes one commit at a time**, and reverting a merge (`-m 1`) is left out.
-- **One paused operation at a time.** Real Git lets you start a revert in the middle of a merge and pause both. The engine refuses, and says so in the game's own words. The parity test skips that case.
+- **One paused operation at a time.** Real Git lets you start a revert in the middle of a merge or a rebase and pause both. The engine refuses, and says so in the game's own words. The parity test skips that case.
 - **The parity test stops a script once a file with conflict markers is staged.** Such a file has several lines, and the engine's files have one.
 - **The parity test ran against Git 2.54**, the version on this machine. The PRD's list was checked against 2.43.
 
@@ -67,7 +66,7 @@ Choices made where [prd.md](prd.md) leaves something open, and places where the 
 
 ### Saves
 
-- **Run saves are at version 3.** A run saved by an earlier phase is set aside with a message. Profiles from phase 3 on still load.
+- **Run saves are at version 4.** A run saved by an earlier phase is set aside with a message. Profiles from phase 3 on still load.
 
 ## The Branches (phase 5)
 
@@ -97,9 +96,57 @@ Choices made where [prd.md](prd.md) leaves something open, and places where the 
 ### Map
 
 - **Act 2 always offers a camp at its first fork.** Players come out of the Monolith fight hurt, and half of the runs that reached Act 2 with the "reads enemy moves" bot on Hard had 11 HP or less. The PRD only asks for a camp somewhere in each act, so HP isn't refilled between acts.
-- **Each act uses two incidents.** Act 2 picks its two out of Wrong branch, Interrupted work and Two truths. Lost and found needs the reflog, so it comes with Act 3.
-- **Beating the last act there is ends the run.** For now that's Act 2.
+- **Acts 1 and 2 use two incidents each, and Act 3 uses one.** Act 2 picks its two out of Wrong branch, Interrupted work and Two truths. Lost and found needs the reflog, so it waits for Act 3.
 
 ### Balance
 
-- **All Act 2 numbers are the PRD's.** The only target that covers Act 2 is for a whole run, and that needs Act 3.
+- **All Act 2 numbers are the PRD's.** The only target that covers Act 2 is the one for a whole run.
+
+## The Remote (phase 6)
+
+### Git
+
+Real Git did a few surprising things in experiments. The engine does the same:
+
+- A plain `git commit`, and even `--amend`, works in the middle of a rebase. The rebase goes on until `--continue`.
+- `git reset --soft` and `git checkout HEAD` quietly drop a paused cherry-pick.
+- `git revert --abort` ends a paused cherry-pick, and the other way round.
+- `git pull --rebase` fast-forwards when it can.
+
+Left out, to keep the engine small:
+
+- **`git cherry-pick` takes one commit at a time**, like `git revert`.
+- **No `rebase -i`, no `--onto`, and no second argument to `rebase`.**
+- **`git push` sends branches, not tags.** Annotated tags act like plain ones.
+- **The reflog covers HEAD only**, so `main@{1}` and `ORIG_HEAD` aren't known.
+- **Commits a teammate pushed can't be looked up before a fetch**, and the screen doesn't draw them.
+
+### Enemies
+
+- **The King changes phase at the end of his turn.** The move he has announced always happens first, so the forecast never lies.
+- **The Spaghetti Beast's armour is worked out from the history**, like damage. Rewinding a merge commit takes its armour away again.
+- **The Reaper's `storm` branch is built commit by commit when the fight starts**, so the reflog really lists its commits.
+- **The panel shows what a merge would do now, and what it would do after a rebase.** It doesn't mention commits that only the reflog knows. The Duck does.
+
+### Map
+
+- **Only the first boss gives focus.** The PRD's Focus section says 3 after the first boss, so the Hydra and the King give none.
+- **The rejected push happens once, at the first camp of Act 3.** The free file is one the player doesn't have yet.
+- **At that camp `main` can move, but only by bringing in what's on `origin`.** `git pull`, or `git fetch` and `git merge`, both work.
+- **Act 3 also offers a camp at its first fork**, for the same reason as Act 2.
+- **Any tag name on the last commit ends the run**, not only `v1.0`. The victory screen shows the name.
+
+### Balance
+
+With the PRD's numbers, the bot that reads enemy moves cleared a whole Standard run in 63% of attempts. The target is 35 to 50%. With these numbers it's 45.5% of 1,000 runs:
+
+| Enemy | PRD | Now |
+|---|---|---|
+| Magpie | 80 HP | 85 HP |
+| Tide Caller | 140 HP, strikes 14 | 160 HP, strikes 16 |
+| Spaghetti Beast | 90 HP | 70 HP |
+| Branch Reaper | 85 HP, strikes 18 | 110 HP, strikes 20 |
+| Headless King | 160 HP, strikes 16, 20 and 20 | 200 HP, strikes 24, 28 and 28 |
+
+- **The Spaghetti Beast got weaker** because with the PRD's numbers it ended 33% of the fights against it, and the King only 4%. Now it's 22% and 27%.
+- **There is no whole-run target for Hard or Guided.** The same bot clears all three acts on Hard in 0.6% of runs, and a player who only follows the Duck in Guided does in 99.9%.

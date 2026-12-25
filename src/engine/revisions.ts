@@ -1,3 +1,4 @@
+import { ancestors } from './graph';
 import { commitById, headId } from './repo';
 import type { CommitId, Repo } from './types';
 
@@ -9,9 +10,19 @@ export function previousPlace(repo: Repo): string | null {
   return entry?.action.slice(MOVE.length).split(' to ')[0] ?? null;
 }
 
+/** Commits a teammate pushed that nobody has fetched yet. This repository doesn't have them. */
+export function unfetched(repo: Repo): ReadonlySet<CommitId> {
+  const news = [...(repo.origin ?? [])].filter(([name, at]) => repo.tracking.get(name) !== at).map(([, at]) => at);
+  if (news.length === 0) return new Set();
+  const { branches, tracking, tags, reflog, stash } = repo;
+  const known = ancestors(repo, headId(repo), ...branches.values(), ...tracking.values(), ...tags.values(), ...reflog.map(({ commit }) => commit), ...stash.map(({ base }) => base));
+  return new Set([...ancestors(repo, ...news)].filter((id) => !known.has(id)));
+}
+
 function byShortId(repo: Repo, name: string): CommitId | null {
   if (!/^[0-9a-f]{4,40}$/i.test(name)) return null;
-  const found = [...repo.commits.keys()].filter((id) => id.startsWith(name.toLowerCase()));
+  const hidden = unfetched(repo);
+  const found = [...repo.commits.keys()].filter((id) => id.startsWith(name.toLowerCase()) && !hidden.has(id));
   return found.length === 1 ? (found[0] ?? null) : null;
 }
 

@@ -6,7 +6,7 @@ export { ancestors, isAncestor, isConflictMarker, mergeCommits, reachable } from
 export { NO_MEMORY } from './rerere';
 export { commitById, commitChanges, commitElsewhere, createRepo, currentBranch, editFiles, headCommit, headId, headTree } from './repo';
 export type { RepoOptions } from './repo';
-export { resolveRevision } from './revisions';
+export { resolveRevision, unfetched } from './revisions';
 export { quoteWords, tokenize } from './tokenize';
 export { allPaths, conflictsOf, ignoredPaths, matchesIgnore, same, statusOf, trackedPaths, untrackedPaths } from './trees';
 export type { Change, Status } from './trees';

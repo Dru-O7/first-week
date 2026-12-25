@@ -64,7 +64,10 @@ const TELL: { readonly [T in GameEvent['type']]: Tell<T> } = {
   ],
   secret: ({ line, secret }) => [{ prompt: '$', line, output: [SECRETS[secret]], tone: 'game', help: null }],
   hit: ({ damage, enemy }, { name }) => [game(`${damage} damage to the ${name(enemy)}.`)],
-  healed: ({ amount, enemy }, { name }) => [game(`Commits left the branch. ${amount} damage on the ${name(enemy)} healed.`)],
+  healed: ({ amount, enemy }, { name }) => [game(`${amount} damage on the ${name(enemy)} is gone again.`)],
+  armour: ({ armour, enemy }, { name }) => [game(`The ${name(enemy)} has ${armour} armour now.`)],
+  phase: ({ enemy, phase }, { name }) => [game(`The ${name(enemy)} changes his ways. Phase ${phase} begins.`)],
+  pushed: ({ branch }) => [game(`A teammate pushed a commit to ${branch} on origin.`)],
   block: ({ amount }) => [game(`${amount} block until your next turn.`)],
   chill: ({ amount, enemy }, { name }) => [game(`The next strike from the ${name(enemy)} is ${amount} weaker.`)],
   beaten: ({ enemy }, { name }) => [game(`The ${name(enemy)} is beaten.`)],
@@ -85,7 +88,7 @@ const TELL: { readonly [T in GameEvent['type']]: Tell<T> } = {
   },
   regrown: ({ enemy }, { name }) => [game(`The ${name(enemy)} grows back.`)],
   kept: ({ path, line }) => [game(`You kept ${line}. From now on ${path} starts from that.`)],
-  act: ({ act, focus }) => [game(`Act ${act + 1}: ${CONTENT.acts[act]?.name ?? ''}. You have ${focus} focus a turn now.`)],
+  act: ({ act, focus }) => [game(`Act ${act + 1}: ${CONTENT.acts[act]?.name ?? ''}. You have ${focus} focus a turn${(CONTENT.acts[act - 1]?.focus ?? 0) > 0 ? ' now' : ''}.`)],
   entered: ({ enemy, elite }) => {
     const def = CONTENT.enemies[enemy];
     const stands = def?.stands ?? [];
@@ -117,6 +120,7 @@ const TELL: { readonly [T in GameEvent['type']]: Tell<T> } = {
   won: silent,
   fork: silent,
   died: silent,
+  release: () => [game('The dungeon is quiet. One command is left: git tag v1.0')],
   cleared: silent,
 };
 

@@ -39,6 +39,12 @@ export function damageHistory(repo: Repo, branch: string, start: ReadonlySet<Com
   return hits;
 }
 
+/** Merge commits that joined a branch since the fight began. */
+export function mergesJoined(repo: Repo, branch: string, start: ReadonlySet<CommitId>, also: readonly CommitId[] = []): number {
+  const tip = repo.branches.get(branch);
+  return tip === undefined ? 0 : reachable(repo, tip, ...also).filter(({ id, parents }) => !start.has(id) && parents.length > 1).length;
+}
+
 export interface OneTime {
   readonly amount: number;
   readonly seen: readonly VersionId[];

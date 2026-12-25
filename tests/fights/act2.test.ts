@@ -218,7 +218,7 @@ describe('Merge Hydra', () => {
       if (ready(p)) mergeAll(p);
       else commitByFolder(p, ['guard', 'fire', 'ice']);
     });
-    expect(player?.state.phase.kind).toBe('cleared');
+    expect(player?.state).toMatchObject({ act: 2, focus: 3, cleared: 0, phase: { kind: 'fork' } });
     expect(player?.all.some((event) => event.type === 'regrown')).toBe(false);
   });
   test('wearing the heads down first and finishing them together later wins too', () => {

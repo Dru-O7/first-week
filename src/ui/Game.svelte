@@ -12,6 +12,7 @@
   import Offers from './Offers.svelte';
   import Output from './Output.svelte';
   import Puzzle from './Puzzle.svelte';
+  import Release from './Release.svelte';
   import Relics from './Relics.svelte';
   import Sprite from './Sprite.svelte';
   import TextView from './TextView.svelte';
@@ -134,6 +135,8 @@
       <Offers offers={run.offers} onfill={(command) => bar?.fill(command)} />
     {:else if run.camp}
       <Camp camp={run.camp} onfill={(command) => bar?.fill(command)} />
+    {:else if run.phase === 'release'}
+      <Release onfill={(command) => bar?.fill(command)} />
     {:else if run.phase === 'fight' || run.puzzle}
       {#if run.puzzle && run.scene.kind === 'puzzle'}<Puzzle puzzle={run.puzzle} now={run.scene.graph} goal={run.scene.goal} />{/if}
       <Trays {run} onpick={pick} onside={keep} onpop={() => bar?.fill('git stash pop')} />

@@ -52,6 +52,12 @@ export function logMove(repo: Repo, commit: CommitId, action: string): Repo['ref
   return stays ? repo.reflog : [{ commit, action }, ...repo.reflog];
 }
 
+/** Goes back to a branch after a rebase. Git writes this down even when HEAD ends up on the same commit. */
+export function returnTo(repo: Repo, name: string, commit: CommitId, action: string): Repo {
+  const reflog = [{ commit, action }, ...repo.reflog];
+  return { ...repo, head: { kind: 'branch', name }, branches: new Map(repo.branches).set(name, commit), reflog };
+}
+
 /** Moves HEAD, and the branch it's on, and writes the reflog. */
 export function moveHead(repo: Repo, commit: CommitId, action: string): Repo {
   const reflog = logMove(repo, commit, action);
@@ -81,6 +87,7 @@ export function createRepo(files: Tree, message: string, { origin = false, ignor
     stash: [],
     reflog: [],
     inProgress: null,
+    rebase: null,
     ignore,
     autostash,
     rerere,

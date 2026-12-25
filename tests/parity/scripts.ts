@@ -59,6 +59,13 @@ const step: fc.Arbitrary<Step> = fc.oneof(
   { weight: 3, arbitrary: git('merge', flag('--abort', '--continue')) },
   { weight: 7, arbitrary: git('revert', '--no-edit', revision) },
   { weight: 2, arbitrary: git('revert', flag('--abort', '--continue')) },
+  { weight: 7, arbitrary: git('cherry-pick', revision) },
+  { weight: 3, arbitrary: git('cherry-pick', flag('--abort', '--continue', '--skip')) },
+  { weight: 5, arbitrary: git('rebase', revision) },
+  { weight: 4, arbitrary: git('rebase', flag('--abort', '--continue', '--continue', '--skip')) },
+  { weight: 3, arbitrary: git('tag', flag('v1', 'v2'), revision) },
+  { weight: 1, arbitrary: git('tag', flag('-d', '-f'), flag('v1', 'v2')) },
+  { weight: 1, arbitrary: git(flag('switch', 'checkout', 'merge', 'cherry-pick', 'rebase'), flag('v1', 'v2')) },
   { weight: 2, arbitrary: git('reset', flag('--soft', '--mixed', '--hard')) },
   { weight: 3, arbitrary: git('reset', flag('--soft', '--mixed', '--hard'), revision) },
   { weight: 1, arbitrary: git('reset', spec) },
@@ -78,6 +85,7 @@ const together = (...steps: fc.Arbitrary<Step>[]): fc.Arbitrary<Script> => fc.tu
 const edit = path.map((p): Step => ({ kind: 'edit', path: p }));
 const remove = path.map((p): Step => ({ kind: 'delete', path: p }));
 const saveAll = git('commit', '-am', message);
+const saved: Step = { kind: 'git', words: ['commit', '-am', 'again'] };
 const chunk: fc.Arbitrary<Script> = fc.oneof(
   { weight: 5, arbitrary: together(edit, git('add', '.'), git('commit', '-m', message)) },
   { weight: 5, arbitrary: together(git('switch', branch), edit, edit, saveAll) },
@@ -86,7 +94,19 @@ const chunk: fc.Arbitrary<Script> = fc.oneof(
   { weight: 2, arbitrary: together(git('merge', branch), git('checkout', flag('--ours', '--theirs'), '.'), git('add', '.'), git('commit', '--no-edit')) },
   { weight: 2, arbitrary: together(git('merge', branch), edit, git('merge', '--abort')) },
   { weight: 2, arbitrary: together(git('revert', '--no-edit', revision)) },
+  // The commit before the last one changed the same file, so undoing it has to stop.
+  { weight: 2, arbitrary: path.map((p): Script => [{ kind: 'edit', path: p }, saved, { kind: 'edit', path: p }, saved, { kind: 'git', words: ['revert', '--no-edit', 'HEAD~1'] }]) },
   { weight: 1, arbitrary: together(git('revert', '--no-edit', revision), edit, git('revert', flag('--abort', '--continue'))) },
+  { weight: 3, arbitrary: together(git('cherry-pick', branch)) },
+  // Both branches change one file, so copying a commit over has to stop.
+  { weight: 3, arbitrary: fc.tuple(path, git(flag('cherry-pick', 'rebase'), 'one'), fc.boolean()).map(([p, copy, abort]): Script => {
+    const run = (...words: string[]): Step => ({ kind: 'git', words });
+    const on = (name: string): Script => [run('switch', name), { kind: 'edit', path: p }, saved];
+    return [...on('one'), ...on('two'), copy, ...(abort && copy.kind === 'git' ? [run(copy.words[0] ?? '', '--abort')] : [])];
+  }) },
+  { weight: 1, arbitrary: together(git('cherry-pick', revision), edit, git('cherry-pick', flag('--abort', '--continue', '--skip'))) },
+  { weight: 4, arbitrary: together(git('rebase', branch)) },
+  { weight: 2, arbitrary: together(git('rebase', branch), git('checkout', flag('--ours', '--theirs'), '.'), git('add', '.'), git('rebase', '--continue')) },
   { weight: 2, arbitrary: together(edit, git('stash'), git('switch', branch), edit, saveAll, git('stash', 'pop')) },
   { weight: 2, arbitrary: together(edit, git('add', path), edit, git('stash'), step, git('stash', 'pop')) },
   { weight: 2, arbitrary: together(edit, edit, git('merge', branch)) },
@@ -150,6 +170,48 @@ const inTheWay: fc.Arbitrary<Script> = fc
     ];
   });
 
+/** Two branches that moved apart, one of them copied onto the other, and every way out of a conflict on the way. */
+const replaying: fc.Arbitrary<Script> = fc
+  .tuple(path, path, fc.nat(6), fc.array(step, { maxLength: 2 }), fc.nat(6), fc.nat(6), fc.boolean())
+  .map(([a, b, first, between, ending, last, twin]) => {
+    const run = (...words: string[]): Step => ({ kind: 'git', words });
+    const save = (file: string): Script => [{ kind: 'edit', path: file }, run('add', '-A'), run('commit', '-m', `change ${file}`)];
+    const endings: Script[] = [
+      [run('rebase', '--abort')],
+      [run('rebase', '--skip')],
+      [run('checkout', '--theirs', '.'), run('add', '.'), run('rebase', '--continue')],
+      [run('checkout', '--ours', '.'), run('add', '.'), run('rebase', '--continue')],
+      [{ kind: 'edit', path: a }, run('add', '.'), run('commit', '-m', 'by hand'), run('rebase', '--continue')],
+      [run('reset', '--hard'), run('rebase', '--continue')],
+      [{ kind: 'edit', path: b }, run('add', '.'), run('commit', '--no-edit'), run('add', '.'), run('rebase', '--continue')],
+    ];
+    return [
+      run('switch', '-c', 'one'), ...save(a), ...save(b), run('switch', 'main'),
+      ...(twin ? [run('cherry-pick', 'one')] : []), ...save(first % 2 === 0 ? a : 'ice/d'), run('switch', 'one'),
+      run('rebase', 'main'), ...between, ...(endings[ending] ?? []), ...(endings[last] ?? []),
+    ];
+  });
+
+const mate = path.map((p): Step => ({ kind: 'mate', path: p }));
+const remoteStep: fc.Arbitrary<Script> = fc.oneof(
+  { weight: 4, arbitrary: together(mate) },
+  { weight: 2, arbitrary: together(git('fetch')) },
+  { weight: 5, arbitrary: together(git('pull')) },
+  { weight: 2, arbitrary: together(git('pull', flag('--rebase', '--ff-only', '--no-ff'))) },
+  { weight: 1, arbitrary: together(git('pull', 'origin', branch)) },
+  { weight: 1, arbitrary: together(git('fetch', 'origin', branch)) },
+  { weight: 5, arbitrary: together(git('push')) },
+  { weight: 1, arbitrary: together(git('push', '-u', 'origin', branch)) },
+  { weight: 2, arbitrary: together(git(flag('merge', 'rebase', 'cherry-pick'), 'origin/main')) },
+  { weight: 1, arbitrary: together(git('rebase')) },
+  { weight: 1, arbitrary: together(git('reset', '--hard', 'origin/main')) },
+  { weight: 4, arbitrary: together(edit, git('add', '.'), git('commit', '-m', message)) },
+  { weight: 1, arbitrary: together(mate, edit, saveAll, git('pull')) },
+  { weight: 1, arbitrary: together(git('pull'), git('checkout', flag('--ours', '--theirs'), '.'), git('add', '.'), git('commit', '--no-edit'), git('push')) },
+  { weight: 3, arbitrary: chunk },
+);
+const sharing = fc.array(remoteStep, { minLength: 5, maxLength: 12, size: 'max' }).map((parts): Script => parts.flat());
+
 const settings = fc.subarray<Step>([{ kind: 'ignore' }, { kind: 'autostash' }, { kind: 'rerere' }]);
 const plain = fc.tuple(settings, fc.oneof(wandering, branching)).map(([on, steps]): Script => [...on, ...steps]);
 const autostashing = fc.tuple(settings, inTheWay).map(([on, steps]): Script => [{ kind: 'autostash' }, ...on, ...steps]);
@@ -157,6 +219,10 @@ const remembering = fc.tuple(settings, clashTwice, clash).map(([on, first, secon
   { kind: 'rerere' }, ...on, { kind: 'git', words: ['branch', 'one'] }, { kind: 'git', words: ['branch', 'two'] }, ...first, ...second,
 ]);
 
+const rebasing = fc.tuple(settings, replaying).map(([on, steps]): Script => [...on, ...steps]);
+const withOrigin = fc.tuple(settings, sharing).map(([on, steps]): Script => [{ kind: 'remote' }, ...on, ...steps]);
+
 export const script: fc.Arbitrary<Script> = fc.oneof(
   { weight: 6, arbitrary: plain }, { weight: 1, arbitrary: autostashing }, { weight: 1, arbitrary: inTheWay }, { weight: 1, arbitrary: remembering },
+  { weight: 2, arbitrary: rebasing }, { weight: 2, arbitrary: withOrigin },
 );

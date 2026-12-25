@@ -32,6 +32,8 @@ const ADVICE: Record<OverwriteCause, string> = {
   checkout: 'Please commit your changes or stash them before you switch branches.',
   merge: 'Please commit your changes or stash them before you merge.',
   revert: 'Please commit your changes or stash them before you merge.',
+  'cherry-pick': 'Please commit your changes or stash them before you merge.',
+  rebase: 'Please commit your changes or stash them before you merge.',
   stash: 'Please commit your changes or stash them before you merge.',
 };
 

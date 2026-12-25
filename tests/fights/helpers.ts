@@ -72,7 +72,7 @@ export class Player {
     const found = [...files, ...relics.map((id) => ({ path: relicPath(id), line: id }))];
     const map = found.length === 0 ? startMap(CONTENT.deck) : execute(lay(startMap(CONTENT.deck), found), 'git add . && git commit -m found').repo;
     const { undo: _undo, ...core } = player.state;
-    const next = openFork({ ...core, map, act, focus: core.focus + act, plan: [[room], [room]] }).core;
+    const next = openFork({ ...core, map, act, focus: core.focus + Math.min(act, 1), plan: [[room], [room]] }).core;
     player.state = { ...next, undo: { base: next, lines: [], used: 0 } };
     return player;
   }
@@ -83,8 +83,10 @@ export class Player {
 }
 
 export const boss: Room = { kind: 'boss', branch: 'monolith-hall', enemy: 'monolith' };
+export const king: Room = { kind: 'boss', branch: 'throne-of-main', enemy: 'king' };
 export const fightWith = (enemy: string): Room => ({ kind: 'fight', branch: 'here', enemy });
 export const act2 = (enemy: string, setup: Setup = {}): Player => Player.in(fightWith(enemy), { act: 1, ...setup });
+export const act3 = (enemy: string, setup: Setup = {}): Player => Player.in(fightWith(enemy), { act: 2, ...setup });
 
 const has = (player: Player, folder: string): boolean => player.s.files.some((f) => f.folder === folder && !f.hidden && f.state !== 'staged');
 
@@ -103,4 +105,23 @@ export function playUntilOver(player: Player, turn: (player: Player) => void): P
     if (player.state.phase.kind === 'fight') player.type('end');
   }
   return player;
+}
+
+/** A rebase that stopped at a conflict: one file changed on a side branch and on `main`. */
+export function pausedRebase(): Player {
+  for (let i = 0; i < 60; i += 1) {
+    const player = act3('magpie', { mode: 'guided', seed: `REBASE-${i}` });
+    player.type('git switch -c side').type('git add . && git commit -m mine').type('git switch main').type('end');
+    player.type('git add . && git commit -m theirs').type('git switch side').type('git rebase main');
+    if (player.s.paused === 'rebase') return player;
+  }
+  throw new Error('No seed pauses a rebase');
+}
+
+/** Beats the King with a deck nobody could draft, then types this. */
+export function tagged(line: string): Player {
+  const files = ['sun', 'star', 'nova'].map((name) => ({ path: `fire/${name}`, line: 'burn 99' }));
+  const player = Player.in(king, { mode: 'guided', act: 2, files });
+  for (let i = 0; i < 60 && player.state.phase.kind === 'fight'; i += 1) player.type('git add fire/ && git commit -m blaze').type('git switch main').type('end');
+  return line === '' ? player : player.type(line);
 }
