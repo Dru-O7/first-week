@@ -1,7 +1,7 @@
 import { shortHash } from './hash';
 import { EMPTY_TREE, compareTrees, withFiles } from './trees';
 import type { Change } from './trees';
-import type { Author, Commit, CommitId, FileVersion, Path, Repo, Tree } from './types';
+import type { Author, Commit, CommitId, FileVersion, Path, Repo, Rerere, Tree } from './types';
 
 export function commitById(repo: Repo, id: CommitId): Commit {
   const commit = repo.commits.get(id);
@@ -60,8 +60,15 @@ export function moveHead(repo: Repo, commit: CommitId, action: string): Repo {
     : { ...repo, head: { kind: 'detached', commit }, reflog };
 }
 
+export interface RepoOptions {
+  readonly origin?: boolean; // has a remote that already holds the first commit
+  readonly ignore?: readonly string[];
+  readonly autostash?: boolean;
+  readonly rerere?: Rerere | null;
+}
+
 /** Every repository starts with one commit on `main`. */
-export function createRepo(files: Tree, message: string, origin = false, ignore: readonly string[] = []): Repo {
+export function createRepo(files: Tree, message: string, { origin = false, ignore = [], autostash = false, rerere = null }: RepoOptions = {}): Repo {
   const empty: Repo = {
     commits: new Map(),
     branches: new Map(),
@@ -75,6 +82,8 @@ export function createRepo(files: Tree, message: string, origin = false, ignore:
     reflog: [],
     inProgress: null,
     ignore,
+    autostash,
+    rerere,
   };
   const [stored, id] = storeCommit(empty, { parents: [], tree: files, message, author: 'player' });
   const repo = moveHead(stored, id, `commit (initial): ${message}`);

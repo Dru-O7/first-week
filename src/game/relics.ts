@@ -1,5 +1,7 @@
+import { NO_MEMORY } from '../engine/index';
+import type { RepoOptions } from '../engine/index';
 import { FILES_PER_TURN, MAX_CHANGED } from './modes';
-import type { Content, FightRules, Powers, RelicDef, RelicId } from './types';
+import type { Content, FightRules, Powers, RelicDef, RelicId, RunCore } from './types';
 
 export function relicDef(content: Content, id: RelicId): RelicDef {
   const def = content.relics[id];
@@ -24,7 +26,15 @@ export function rulesFor(content: Content, relics: readonly RelicId[], focus: nu
   };
 }
 
-export const ignoreFor = (content: Content, relics: readonly RelicId[]): readonly string[] =>
-  powersOf(content, relics).flatMap((power) => power.ignore ?? []);
+/** Some relics are plain Git settings, so the engine handles those. */
+export function settingsFor(content: Content, relics: readonly RelicId[], solved: RunCore['solved']): RepoOptions {
+  const powers = powersOf(content, relics);
+  const known = new Map(solved.map(([key, line], i) => [key, { id: `s${i}`, line }]));
+  return {
+    ignore: powers.flatMap((power) => power.ignore ?? []),
+    autostash: powers.some((power) => power.autostash),
+    rerere: powers.some((power) => power.rerere) ? { ...NO_MEMORY, known } : null,
+  };
+}
 
 export const hasCharm = (content: Content, relics: readonly RelicId[]): boolean => powersOf(content, relics).some((power) => power.charm);

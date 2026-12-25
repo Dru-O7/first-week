@@ -18,7 +18,8 @@ export function hintFor(run: RunState, s: Situation = situationOf(CONTENT, run))
   for (const rule of DUCK_RULES) {
     if (!rule.when(s)) continue;
     const command = rule.command(s);
-    if (preview(CONTENT, run, command).ok) return { id: rule.id, coming: whatComes(s), say: lineOf(rule, s), command, urgent: rule.urgent ?? false };
+    const { ok, pauses } = preview(CONTENT, run, command);
+    if (ok || (pauses && rule.mayPause)) return { id: rule.id, coming: whatComes(s), say: lineOf(rule, s), command, urgent: rule.urgent ?? false };
   }
   return null;
 }

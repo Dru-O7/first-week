@@ -63,6 +63,11 @@ const step: fc.Arbitrary<Step> = fc.oneof(
   { weight: 3, arbitrary: git('reset', flag('--soft', '--mixed', '--hard'), revision) },
   { weight: 1, arbitrary: git('reset', spec) },
   { weight: 1, arbitrary: git('reset', 'HEAD', '--', spec) },
+  { weight: 5, arbitrary: fc.constantFrom<Step>({ kind: 'git', words: ['stash'] }, { kind: 'git', words: ['stash', 'push'] }, { kind: 'git', words: ['stash', 'push', '-m', 'later'] }) },
+  { weight: 5, arbitrary: git('stash', 'pop') },
+  { weight: 1, arbitrary: git('stash', 'drop') },
+  { weight: 1, arbitrary: git('stash', flag('pop', 'drop'), flag('stash@{0}', 'stash@{1}', '1', 'nope')) },
+  { weight: 1, arbitrary: git('stash', 'list') },
   { weight: 1, arbitrary: git(flag('status', 'log', 'diff', 'show', 'reflog', 'branch')) },
 );
 
@@ -82,11 +87,14 @@ const chunk: fc.Arbitrary<Script> = fc.oneof(
   { weight: 2, arbitrary: together(git('merge', branch), edit, git('merge', '--abort')) },
   { weight: 2, arbitrary: together(git('revert', '--no-edit', revision)) },
   { weight: 1, arbitrary: together(git('revert', '--no-edit', revision), edit, git('revert', flag('--abort', '--continue'))) },
+  { weight: 2, arbitrary: together(edit, git('stash'), git('switch', branch), edit, saveAll, git('stash', 'pop')) },
+  { weight: 2, arbitrary: together(edit, git('add', path), edit, git('stash'), step, git('stash', 'pop')) },
+  { weight: 2, arbitrary: together(edit, edit, git('merge', branch)) },
   { weight: 7, arbitrary: together(step) },
 );
 /** Changes one file on two branches, merges, and then settles the conflict in one of several ways. */
-const clash: fc.Arbitrary<Script> = fc
-  .tuple(path, fc.boolean(), message, fc.array(step, { maxLength: 2 }), fc.nat(5))
+const clashing = (ending: fc.Arbitrary<number>): fc.Arbitrary<Script> => fc
+  .tuple(path, fc.boolean(), message, fc.array(step, { maxLength: 2 }), ending)
   .map(([file, gone, text, between, ending]) => {
     const run = (...words: string[]): Step => ({ kind: 'git', words });
     const change: Step = { kind: gone ? 'delete' : 'edit', path: file };
@@ -98,6 +106,10 @@ const clash: fc.Arbitrary<Script> = fc
       [{ kind: 'edit', path: file }, run('add', '.'), run('commit', '-m', text)],
       [run('commit', '-m', text), run('switch', 'main'), run('restore', file), run('restore', '--staged', file)],
       [run('rm', file), run('reset', '--hard')],
+      // The same conflict twice, which is what rerere is for.
+      [run('checkout', '--theirs', file), run('add', '-A'), run('commit', '-m', text), run('reset', '--hard', 'HEAD~1'), run('merge', 'two'), run('commit', '--no-edit')],
+      // A new branch in the middle of it all. Git lets go of the merge and keeps the conflict.
+      [run('checkout', '-b', 'three'), run('checkout', '--theirs', file), run('switch', '-c', 'four'), run('add', file), run('commit', '-m', text)],
     ];
     return [
       run('switch', 'two'), { kind: 'edit', path: file }, ...save,
@@ -105,6 +117,9 @@ const clash: fc.Arbitrary<Script> = fc
       run('merge', 'two'), ...between, ...(endings[ending] ?? []),
     ];
   });
+
+const clash = clashing(fc.nat(7));
+const clashTwice = clashing(fc.constant(6));
 
 const branching = fc
   .array(fc.oneof({ weight: 4, arbitrary: chunk }, { weight: 1, arbitrary: clash }), { minLength: 3, maxLength: 9, size: 'max' })
@@ -114,6 +129,34 @@ const branching = fc
     ...chunks.flat(),
   ]);
 
-const ignoring = fc.tuple(fc.boolean(), fc.oneof(wandering, branching));
+/** Two branches that moved apart, and unfinished work in the way of merging them. */
+const inTheWay: fc.Arbitrary<Script> = fc
+  .tuple(fc.array(path, { minLength: 4, maxLength: 4 }), fc.boolean(), fc.boolean(), fc.array(step, { maxLength: 4 }), fc.nat(3))
+  .map(([[a = '', b = '', c = '', d = ''], forward, staged, after, ending]) => {
+    const run = (...words: string[]): Step => ({ kind: 'git', words });
+    const change = (file: string): Step => ({ kind: 'edit', path: file });
+    const save = [run('add', '-A'), run('commit', '-m', 'one')];
+    const endings: Script[] = [
+      [run('merge', '--abort')],
+      [run('checkout', '--ours', '.'), run('add', '.'), run('commit', '--no-edit')],
+      [run('checkout', '--theirs', '.'), run('add', '.'), run('merge', '--continue')],
+      [run('reset', '--hard'), run('stash', 'pop')],
+    ];
+    return [
+      run('switch', '-c', 'two'), change(a), ...save, run('switch', 'main'),
+      ...(forward ? [] : [change(b), ...save]),
+      change(c), ...(staged ? [run('add', c)] : []), change(d), ...(ending === 0 ? [run('add', d)] : []),
+      run('merge', 'two'), ...(endings[ending] ?? []), ...after,
+    ];
+  });
 
-export const script: fc.Arbitrary<Script> = ignoring.map(([ignore, steps]) => (ignore ? [{ kind: 'ignore' }, ...steps] : steps));
+const settings = fc.subarray<Step>([{ kind: 'ignore' }, { kind: 'autostash' }, { kind: 'rerere' }]);
+const plain = fc.tuple(settings, fc.oneof(wandering, branching)).map(([on, steps]): Script => [...on, ...steps]);
+const autostashing = fc.tuple(settings, inTheWay).map(([on, steps]): Script => [{ kind: 'autostash' }, ...on, ...steps]);
+const remembering = fc.tuple(settings, clashTwice, clash).map(([on, first, second]): Script => [
+  { kind: 'rerere' }, ...on, { kind: 'git', words: ['branch', 'one'] }, { kind: 'git', words: ['branch', 'two'] }, ...first, ...second,
+]);
+
+export const script: fc.Arbitrary<Script> = fc.oneof(
+  { weight: 6, arbitrary: plain }, { weight: 1, arbitrary: autostashing }, { weight: 1, arbitrary: inTheWay }, { weight: 1, arbitrary: remembering },
+);

@@ -66,7 +66,7 @@ test('a reload in the middle of a fight loses nothing', async ({ page }) => {
   await type(page, 'git init');
   await type(page, 'git add fire/ember');
   await page.reload();
-  await expect(page.getByText('go back to room 1 with 50 HP')).toBeVisible();
+  await expect(page.getByText('go back to act 1, room 1, with 50 HP')).toBeVisible();
   await box(page).press('Enter');
   await expect(page.getByRole('region', { name: 'Staging area' }).getByText('fire/ember')).toBeVisible();
   await expect(page.getByText('Commit now: 4 damage')).toBeVisible();

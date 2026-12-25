@@ -1,7 +1,7 @@
 import * as v from 'valibot';
 import { CONTENT } from '../content/index';
 import { relicDef, relicsOf, situationOf } from '../game/index';
-import type { Commit, FileVersion, Repo, RunCore, RunState, Tree } from '../game/index';
+import type { Commit, FileVersion, Repo, RunCore, RunState, StashEntry, Tree } from '../game/index';
 
 // Repositories are maps that share files, so they're stored as lists, with each file version written once.
 
@@ -11,6 +11,7 @@ const int = v.pipe(v.number(), v.integer());
 const pairs = v.array(v.tuple([text, text]));
 const list = <S extends v.GenericSchema>(item: S): v.ArraySchema<S, undefined> => v.array(item);
 
+const StashJson = v.object({ label: text, base: text, index: pairs, workingTree: pairs });
 const RepoJson = v.object({
   versions: pairs,
   commits: list(v.object({ id: text, parents: list(text), tree: pairs, message: text, author: v.picklist(['player', 'enemy', 'teammate']) })),
@@ -24,16 +25,19 @@ const RepoJson = v.object({
   ]),
   index: pairs,
   workingTree: pairs,
-  stash: list(v.object({ base: text, index: pairs, workingTree: pairs })),
+  stash: list(StashJson),
   reflog: list(v.object({ commit: text, action: text })),
   ignore: list(text),
+  autostash: v.boolean(),
+  rerere: v.nullable(v.object({ open: pairs, known: pairs })),
   inProgress: v.nullable(
     v.object({
-      kind: v.picklist(['merge', 'cherry-pick', 'revert', 'rebase']),
+      kind: v.picklist(['merge', 'cherry-pick', 'revert', 'rebase', 'stash']),
       conflicts: list(v.object({ path: text, ours: v.nullable(text), theirs: v.nullable(text) })),
       other: text,
       label: text,
       message: text,
+      autostash: v.nullable(StashJson),
     }),
   ),
 });
@@ -46,7 +50,8 @@ function encodeRepo(repo: Repo): RepoJson {
     return file.id;
   };
   const tree = (files: Tree): [string, string][] => [...files].map(([path, file]) => [path, keep(file)]);
-  const { inProgress } = repo;
+  const entry = (s: StashEntry): v.InferOutput<typeof StashJson> => ({ label: s.label, base: s.base, index: tree(s.index), workingTree: tree(s.workingTree) });
+  const { inProgress, rerere } = repo;
   const json = {
     commits: [...repo.commits.values()].map((c) => ({ ...c, parents: [...c.parents], tree: tree(c.tree) })),
     branches: [...repo.branches].map(([a, b]): [string, string] => [a, b]),
@@ -56,14 +61,17 @@ function encodeRepo(repo: Repo): RepoJson {
     head: repo.head,
     index: tree(repo.index),
     workingTree: tree(repo.workingTree),
-    stash: repo.stash.map((s) => ({ base: s.base, index: tree(s.index), workingTree: tree(s.workingTree) })),
+    stash: repo.stash.map(entry),
     reflog: repo.reflog.map((entry) => ({ ...entry })),
     ignore: [...repo.ignore],
+    autostash: repo.autostash,
+    rerere: rerere && { open: [...rerere.open].map(([a, b]): [string, string] => [a, b]), known: tree(rerere.known) },
     inProgress: inProgress && {
       ...inProgress,
       conflicts: [...inProgress.conflicts].map(([path, { ours, theirs }]) => ({
         path, ours: ours && keep(ours), theirs: theirs && keep(theirs),
       })),
+      autostash: inProgress.autostash && entry(inProgress.autostash),
     },
   };
   return { versions: [...versions], ...json };
@@ -84,6 +92,7 @@ function decodeRepo(json: RepoJson): Repo {
   };
   for (const c of json.commits) commits.set(c.id, { ...c, parents: c.parents.map(stored), tree: tree(c.tree) });
   const refs = (entries: readonly (readonly [string, string])[]): Map<string, string> => new Map(entries.map(([name, id]) => [name, stored(id)]));
+  const entry = (s: v.InferOutput<typeof StashJson>): StashEntry => ({ label: s.label, base: stored(s.base), index: tree(s.index), workingTree: tree(s.workingTree) });
   const branches = refs(json.branches);
   if (json.head.kind === 'branch' ? !branches.has(json.head.name) : !commits.has(json.head.commit)) throw new Error('HEAD points nowhere');
   return {
@@ -95,12 +104,15 @@ function decodeRepo(json: RepoJson): Repo {
     head: json.head,
     index: tree(json.index),
     workingTree: tree(json.workingTree),
-    stash: json.stash.map((s) => ({ base: stored(s.base), index: tree(s.index), workingTree: tree(s.workingTree) })),
+    stash: json.stash.map(entry),
     reflog: json.reflog.map((entry) => ({ commit: stored(entry.commit), action: entry.action })),
     ignore: json.ignore,
+    autostash: json.autostash,
+    rerere: json.rerere && { open: new Map(json.rerere.open), known: tree(json.rerere.known) },
     inProgress: json.inProgress && {
       ...json.inProgress,
       other: stored(json.inProgress.other),
+      autostash: json.inProgress.autostash && entry(json.inProgress.autostash),
       conflicts: new Map(json.inProgress.conflicts.map(({ path, ours, theirs }) => [
         path, { ours: ours === null ? null : file(ours), theirs: theirs === null ? null : file(theirs) },
       ])),
@@ -113,22 +125,26 @@ const enemyId = known(CONTENT.enemies, 'enemy');
 const puzzleId = known(CONTENT.puzzles, 'puzzle');
 const repo = v.pipe(RepoJson, v.transform(decodeRepo));
 const deck = list(v.object({ path: text, line: text }));
-const cause = v.object({ enemy: enemyId, by: v.picklist(['strike', 'bugs']), lost: list(text), lostTo: v.nullable(text), away: v.nullable(text) });
+const cause = v.object({ enemy: enemyId, by: v.picklist(['strike', 'bugs']), strength: count, stood: text, lost: list(text), lostTo: v.nullable(text), away: v.nullable(text) });
 const move = v.variant('kind', [
   v.object({ kind: v.literal('strike'), amount: count }),
   v.object({ kind: v.literal('git'), command: text }),
   v.object({ kind: v.literal('drop'), name: text, line: text }),
   v.object({ kind: v.literal('disguise'), line: text }),
+  v.object({ kind: v.literal('sabotage'), name: text, line: text, message: text }),
+  v.object({ kind: v.literal('crack'), line: text }),
 ]);
 const enemy = v.object({
   def: enemyId, branch: text, start: list(text), elite: v.boolean(), maxHp: count, armour: count, moves: v.pipe(list(move), v.minLength(1)),
-  beaten: v.boolean(), step: count, chill: count, chillSeen: list(text),
+  always: v.nullable(move), regrows: v.boolean(), regrown: count, beaten: v.boolean(), step: count, chill: count, chillSeen: list(text),
 });
 const rules = v.object({ focus: count, files: count, space: count, ci: count, hook: v.boolean(), signed: v.boolean(), foresight: v.boolean() });
 const fight = v.object({
   rules,
   repo,
-  enemies: list(enemy),
+  enemies: v.pipe(list(enemy), v.minLength(1)),
+  home: text,
+  locked: list(text),
   deck,
   turn: count,
   focus: count,
@@ -155,7 +171,9 @@ const core = v.object({
   focus: count,
   streams,
   map: repo,
+  act: v.pipe(count, v.maxValue(CONTENT.acts.length - 1)),
   plan: list(list(room)),
+  past: list(text),
   cleared: count,
   room,
   fresh: list(text),
@@ -175,11 +193,12 @@ const core = v.object({
   charmUsed: v.boolean(),
   commits: list(v.object({ id: text, message: text, enemy: enemyId })),
   lost: v.object({ lost: list(text), lostTo: v.nullable(text), turn: count }),
+  solved: pairs,
   gudUsed: v.boolean(),
 });
 const Run = v.object({ ...core.entries, undo: v.object({ base: core, lines: list(text), used: count }) });
 
-export const SAVE_VERSION = 2; // of a run. Profiles only ever gain optional fields, so theirs stays at 1
+export const SAVE_VERSION = 3; // of a run. Profiles only ever gain optional fields, so theirs stays at 1
 const Save = v.object({ version: v.literal(SAVE_VERSION), seed: text, mode: text, state: Run, commands: list(text) });
 
 export interface SavedRun {

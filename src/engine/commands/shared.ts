@@ -1,7 +1,7 @@
 import { headTree } from '../repo';
 import { fail } from '../result';
 import type { SpecMatch } from '../pathspec';
-import { conflictsOf, withFiles } from '../trees';
+import { conflictsOf, trackedPaths, withFiles } from '../trees';
 import type { ExecResult, FileVersion, OverwriteCause, Path, Repo } from '../types';
 
 export type Command = (repo: Repo, words: readonly string[]) => ExecResult;
@@ -32,6 +32,7 @@ const ADVICE: Record<OverwriteCause, string> = {
   checkout: 'Please commit your changes or stash them before you switch branches.',
   merge: 'Please commit your changes or stash them before you merge.',
   revert: 'Please commit your changes or stash them before you merge.',
+  stash: 'Please commit your changes or stash them before you merge.',
 };
 
 export function wouldOverwrite(
@@ -53,7 +54,25 @@ export function stage(repo: Repo, files: readonly (readonly [Path, FileVersion |
   if (!repo.inProgress || conflictsOf(repo).size === 0) return { ...repo, index };
   const conflicts = new Map(repo.inProgress.conflicts);
   for (const [path] of files) conflicts.delete(path);
-  return { ...repo, index, inProgress: { ...repo.inProgress, conflicts } };
+  const over = repo.inProgress.kind === 'stash' && conflicts.size === 0;
+  return { ...repo, index, inProgress: over ? null : { ...repo.inProgress, conflicts } };
+}
+
+/** Puts every tracked file back to `tree`. Untracked files stay. */
+export function wipe(repo: Repo, tree = headTree(repo)): Repo {
+  const removed = trackedPaths(repo).map((path) => [path, null] as const);
+  return { ...repo, index: tree, workingTree: withFiles(withFiles(repo.workingTree, removed), tree) };
+}
+
+/** Forgets a paused operation. Changes it had put aside go to the stash. */
+export function forgetPaused(repo: Repo): Repo {
+  const aside = repo.inProgress?.autostash;
+  return {
+    ...repo,
+    inProgress: null,
+    stash: aside ? [aside, ...repo.stash] : repo.stash,
+    rerere: repo.rerere && { ...repo.rerere, open: new Map() },
+  };
 }
 
 /** What `git restore --staged` and `git reset <path>` do. */

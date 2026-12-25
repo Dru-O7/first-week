@@ -1,7 +1,7 @@
-import { COMMAND_NAMES, closest, currentBranch, executeWords, quoteWords, tokenize } from '../engine/index';
+import { COMMAND_NAMES, closest, currentBranch, executeWords, headId, quoteWords, tokenize } from '../engine/index';
 import type { Path, Repo } from '../engine/index';
 import { newBugs } from './combat';
-import { enemyDef, endTurn, focusCost, settle, startTurn, unmask } from './fight';
+import { breaksProtection, enemyDef, endTurn, focusCost, settle, startTurn, unmask, waitingDamage } from './fight';
 import { relicsOf, startMap } from './map';
 import { FOCUS, MAX_LINE, MAX_MESSAGE, MODES } from './modes';
 import { planAct } from './plan';
@@ -10,7 +10,7 @@ import { hasCharm } from './relics';
 import { NOTHING_LOST, beginFight, meetEnemy, openFork, step, stillFresh, winFight } from './rooms';
 import type { Step } from './rooms';
 import type { Action, Content, DeathCause, FightState, GameEvent, LoggedCommit, Mode, Outcome, Refusal, RunCore, RunStart, RunState, Secret } from './types';
-import { commandEvent, isRoomWord, refused, roomWord, solve, walkMap } from './walk';
+import { commandEvent, didChange, isRoomWord, refused, roomWord, solve, walkMap } from './walk';
 
 const withUndo = (core: RunCore): RunState => ({ ...core, undo: { base: core, lines: [], used: 0 } });
 
@@ -23,7 +23,9 @@ export const NEW_PLAYER: RunStart = { firstRun: true, learned: [], stars: 0, pra
 /** The first room: the Slime on a first run, the lessons on a visit to practise, or else the first fork. */
 export function startRun(content: Content, seed: string, mode: Mode, start: RunStart): Outcome {
   const streams = startStreams(seed);
-  const [plan, map] = planAct(content, streams.map);
+  const [first] = content.acts;
+  if (!first) throw new Error('No acts');
+  const [plan, map] = planAct(content, first, streams.map);
   const { practice } = start;
   const again = practice === null ? [] : enemyDef(content, practice).needs;
   const core: RunCore = {
@@ -34,7 +36,9 @@ export function startRun(content: Content, seed: string, mode: Mode, start: RunS
     focus: FOCUS,
     streams: { ...streams, map },
     map: startMap(content.deck),
+    act: 0,
     plan,
+    past: [],
     cleared: 0,
     room: { kind: 'fight', branch: 'main', enemy: practice ?? content.firstEnemy },
     fresh: [],
@@ -45,6 +49,7 @@ export function startRun(content: Content, seed: string, mode: Mode, start: RunS
     charmUsed: false,
     commits: [],
     lost: NOTHING_LOST,
+    solved: [],
     gudUsed: false,
   };
   const enemy = practice ?? (start.firstRun ? content.firstEnemy : null);
@@ -68,6 +73,7 @@ function bugsAdded(before: Repo, after: Repo): readonly Path[] {
 
 function fightCommand(content: Content, core: RunCore, fight: FightState, words: readonly string[], line: string): Step {
   const result = executeWords(fight.repo, words);
+  if (breaksProtection(fight, result.repo)) return refused(core, line, 'protected');
   const cost = focusCost(fight.repo, result.repo);
   if (cost > fight.focus) return refused(core, line, 'no-focus');
   const bugs = fight.rules.hook ? bugsAdded(fight.repo, result.repo) : [];
@@ -77,7 +83,7 @@ function fightCommand(content: Content, core: RunCore, fight: FightState, words:
   }
   const settled = settle({ ...fight, focus: fight.focus - cost }, result.repo);
   const seen = unmask(settled.fight, result.shown);
-  const events = [commandEvent(line, result, result.repo !== fight.repo, cost), ...settled.events, ...seen.events];
+  const events = [commandEvent(line, result, didChange(fight.repo, result.repo), cost), ...settled.events, ...seen.events];
   const next: RunCore = { ...core, commits: logCommits(core, fight, settled.events), phase: { kind: 'fight', fight: seen.fight } };
   if (!seen.fight.enemies.every((enemy) => enemy.beaten)) return step(next, events, result.ok);
   const won = winFight(content, next, seen.fight);
@@ -85,11 +91,15 @@ function fightCommand(content: Content, core: RunCore, fight: FightState, words:
 }
 
 function deathCause(core: RunCore, fight: FightState, events: readonly GameEvent[]): DeathCause {
-  const struck = events.some((event) => event.type === 'strike');
-  const here = currentBranch(fight.repo) ?? 'a detached HEAD';
-  const away = fight.enemies.some((enemy) => enemy.branch === here) ? null : here;
+  const strikes = events.filter((event) => event.type === 'strike');
+  const strength = strikes.reduce((sum, { amount, absorbed, chilled }) => sum + amount + absorbed + chilled, 0);
+  const here = currentBranch(fight.repo);
+  const standing = fight.enemies.filter((enemy) => !enemy.beaten);
+  const adrift = here === null && ![...fight.repo.branches.values()].includes(headId(fight.repo));
+  const missed = adrift || standing.some((enemy) => here !== null && enemy.branch !== here && waitingDamage(fight, enemy, here) > 0);
+  const away = !missed || standing.some((enemy) => enemy.branch === here) ? null : (here ?? 'a detached HEAD');
   const recent = fight.turn - core.lost.turn <= 1 ? core.lost : NOTHING_LOST;
-  return { enemy: fight.enemies[0]?.def ?? '', by: struck ? 'strike' : 'bugs', away, lost: recent.lost, lostTo: recent.lostTo };
+  return { enemy: fight.enemies[0]?.def ?? '', by: strikes.length > 0 ? 'strike' : 'bugs', strength, away, stood: standing[0]?.branch ?? 'main', lost: recent.lost, lostTo: recent.lostTo };
 }
 
 /** The Reflog charm: once per run, dying goes back to how the fight began. */

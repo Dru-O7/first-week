@@ -1,11 +1,12 @@
 import { editFiles, executeWords } from '../engine/index';
 import type { Path } from '../engine/index';
 import { enemyDef, startFight } from './fight';
-import { clearRoom, deckOf, lay, openPaths, relicPath, relicsOf, starsOf } from './map';
+import { clearRoom, deckOf, keepLines, lay, openPaths, relicPath, relicsOf, starsOf } from './map';
 import { REWARD_FILES } from './modes';
+import { planAct } from './plan';
 import { puzzleDef, startPuzzle } from './puzzle';
 import { pickSome } from './random';
-import { ignoreFor, rulesFor } from './relics';
+import { rulesFor, settingsFor } from './relics';
 import type { Content, DeckFile, EnemyId, FightState, GameEvent, LostWork, PuzzleId, Room, RunCore } from './types';
 
 export interface Step {
@@ -37,7 +38,7 @@ export function beginFight(content: Content, core: RunCore, enemy: EnemyId): Ste
   const relics = relicsOf(core.map);
   const extra = core.room.kind === 'elite' ? core.room.extra : null;
   const rules = rulesFor(content, relics, core.focus);
-  const setup = { enemy, extra, deck: deckOf(core.map), fresh: core.fresh, rules, ignore: ignoreFor(content, relics) };
+  const setup = { enemy, extra, deck: deckOf(core.map), fresh: core.fresh, rules, settings: settingsFor(content, relics, core.solved) };
   const begun = startFight(content, setup, core.streams);
   const next: RunCore = {
     ...core,
@@ -142,13 +143,21 @@ function winBoss(content: Content, core: RunCore): Step {
   const saved = clearRoom(core.map, core.room, messageFor(content, core.room), STARS.boss);
   const map = executeWords(saved, ['git', 'push']).repo;
   const stars = starsOf(map).pushed - starsOf(core.map).pushed;
-  const next: RunCore = { ...core, map, cleared: core.cleared + 1, focus: core.focus + 1, phase: { kind: 'cleared' } };
-  return moved(next, [{ type: 'banked', stars }, { type: 'cleared' }]);
+  const won: RunCore = { ...core, map, cleared: core.cleared + 1, focus: core.focus + 1 };
+  const banked: GameEvent = { type: 'banked', stars };
+  const next = content.acts[core.act + 1];
+  if (!next) return moved({ ...won, phase: { kind: 'cleared' } }, [banked, { type: 'cleared' }]);
+  const act = core.act + 1;
+  const past = [...core.past, ...core.plan.flat().map(({ branch }) => branch)];
+  const [plan, stream] = planAct(content, next, core.streams.map, past);
+  const ahead: RunCore = { ...won, act, plan, past, cleared: 0, streams: { ...core.streams, map: stream } };
+  return after([banked, { type: 'act', act, focus: won.focus }], openFork(ahead));
 }
 
 export function winFight(content: Content, before: RunCore, fight: FightState): Step {
   const enemy = fight.enemies[0]?.def ?? content.firstEnemy;
-  const core: RunCore = { ...before, beaten: [...before.beaten, enemy], entry: null };
+  const solved = [...(fight.repo.rerere?.known ?? [])].map(([key, { line }]) => [key, line] as const);
+  const core: RunCore = { ...before, map: keepLines(before.map, fight.deck), beaten: [...before.beaten, enemy], entry: null, solved: solved.length > 0 ? solved : before.solved };
   const won: GameEvent = { type: 'won', enemy, fight };
   if (enemy === content.firstEnemy) {
     const map = clearRoom(core.map, core.room, messageFor(content, core.room), 0);

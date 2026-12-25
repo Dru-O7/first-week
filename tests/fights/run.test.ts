@@ -3,43 +3,59 @@ import { describe, expect, test } from 'vitest';
 import { hintFor } from '../../src/app/duck';
 import { CONTENT, DUCK_RULES } from '../../src/content/index';
 import { dispatch, goalRepo, planAct, planOf, relicsOf, starsOf, startPuzzle } from '../../src/game/index';
-import type { Content, GameEvent, Room } from '../../src/game/index';
+import type { Act, Content, GameEvent, Room } from '../../src/game/index';
 import { hintOf, isSolved } from '../../src/game/puzzle';
 import { TRIALS, play } from '../../tools/bots';
 import { Player, VETERAN, boss, fightWith } from './helpers';
+
+type Plan = readonly (readonly Room[])[];
 
 const whys = (events: readonly GameEvent[]): readonly string[] => events.flatMap((event) => (event.type === 'refused' ? [event.why] : []));
 const camp: Room = { kind: 'camp', branch: 'quiet-camp' };
 const chest: Room = { kind: 'chest', branch: 'treasure-room' };
 
 describe('the act plan', () => {
-  const plans = Array.from({ length: 500 }, (_, i) => planAct(CONTENT, i * 7919)[0]);
+  const [first, second] = CONTENT.acts;
+  if (!first || !second) throw new Error('Two acts expected');
+  const plansOf = (act: Act, taken: readonly string[] = []): readonly Plan[] => Array.from({ length: 500 }, (_, i) => planAct(CONTENT, act, i * 7919, taken)[0]);
+  const plans = plansOf(first);
+  const later = plansOf(second);
   test('has five forks, then a camp, then the boss', () => {
-    for (const plan of plans) {
+    for (const plan of [...plans, ...later]) {
       expect(plan).toHaveLength(7);
       expect(plan.slice(0, 5).every((fork) => fork.length === 2 || fork.length === 3)).toBe(true);
-      expect(plan[5]).toEqual([{ kind: 'camp', branch: 'last-camp' }]);
-      expect(plan[6]).toEqual([boss]);
+      expect(plan[5]?.map(({ kind }) => kind)).toEqual(['camp']);
     }
+    expect(plans.every((plan) => plan[6]?.[0]?.branch === boss.branch)).toBe(true);
+    expect(later.every((plan) => plan[6]?.[0]?.branch === 'hydra-lake')).toBe(true);
   });
-  test('starts with the Gremlin, always offers a plain fight, and has a camp on the way', () => {
-    for (const plan of plans) {
+  test('starts with the easiest enemy, always offers a plain fight, and has a camp on the way', () => {
+    for (const plan of [...plans, ...later]) {
       const forks = plan.slice(0, 5);
-      expect(forks[0]?.[0]).toEqual({ kind: 'fight', branch: 'gremlin-nest', enemy: 'gremlin' });
       expect(forks.every((fork) => fork.some((room) => room.kind === 'fight'))).toBe(true);
       expect(forks.some((fork) => fork.some((room) => room.kind === 'camp'))).toBe(true);
       expect(forks.slice(0, 2).flat().some((room) => room.kind === 'elite')).toBe(false);
     }
+    for (const plan of plans) expect(plan[0]?.[0]).toEqual({ kind: 'fight', branch: 'gremlin-nest', enemy: 'gremlin' });
   });
-  test('never uses a branch name twice, or one enemy twice at a fork', () => {
-    for (const plan of plans) {
-      const names = plan.flat().map((room) => room.branch);
+  test('opens the second act with the bats, another fight and a camp', () => {
+    for (const plan of later) {
+      expect(plan[0]?.map(({ kind }) => kind)).toEqual(['fight', 'fight', 'camp']);
+      expect(plan[0]?.[0]).toEqual({ kind: 'fight', branch: 'bat-cave', enemy: 'bats' });
+    }
+  });
+  test('never uses a branch name twice, even across acts, or one enemy twice at a fork', () => {
+    plans.forEach((plan, i) => {
+      const names = [...plan, ...(later[i] ?? [])].flat().map((room) => room.branch);
       expect(new Set(names).size).toBe(names.length);
-      for (const fork of plan) {
+      for (const fork of [...plan, ...(later[i] ?? [])]) {
         const enemies = fork.flatMap((room) => ('enemy' in room ? [room.enemy] : []));
         expect(new Set(enemies).size).toBe(enemies.length);
       }
-    }
+    });
+    const again = plansOf(second, ['bat-cave', 'mossy-camp']).flatMap((plan) => plan.flat().map(({ branch }) => branch));
+    expect(again).not.toContain('bat-cave');
+    expect(again).not.toContain('mossy-camp');
   });
   test('depends on the seed alone', () => {
     const one = new Player('SEED', 'guided');
@@ -216,10 +232,11 @@ describe('the Monolith', () => {
     for (let i = 0; i < 300 && player.state.phase.kind === 'fight'; i += 1) player.type(line(player));
     return player;
   };
-  test('committing by folder before the reset beats it, banks the stars and gives 1 focus', () => {
+  test('committing by folder before the reset beats it, banks the stars, gives 1 focus and opens Act 2', () => {
     const player = beat(Player.in(boss, { mode: 'guided' }), (p) => hintFor(p.state)?.command ?? 'end');
-    expect(player.state.phase.kind).toBe('cleared');
-    expect(player.state.focus).toBe(3);
+    expect(player.events).toContainEqual({ type: 'act', act: 1, focus: 3 });
+    expect(player.state).toMatchObject({ act: 1, focus: 3, cleared: 0, phase: { kind: 'fork' } });
+    expect(player.s.options.map(({ kind }) => kind)).toEqual(['fight', 'fight', 'camp']);
     expect(starsOf(player.state.map)).toEqual({ total: 3, pushed: 3 });
   });
   test('merging everything in from a side branch beats it too', () => {
@@ -233,7 +250,7 @@ describe('the Monolith', () => {
       if (p.fight.focus > 0 && !p.s.files.some((file) => file.state === 'staged')) return 'git switch main && git merge forge && git switch forge && end';
       return 'end';
     });
-    expect(player.state.phase.kind).toBe('cleared');
+    expect(player.state.act).toBe(1);
   });
 });
 
@@ -309,13 +326,13 @@ describe('content', () => {
 describe('deck styles', () => {
   const planner = TRIALS.find(({ mode, name }) => mode === 'standard' && name.startsWith('Reads'));
   const only = (keep: (path: string) => boolean): Content['drafts'] => CONTENT.drafts.filter(({ path }) => keep(path));
-  test.each([['fire', 'a few huge commits'], ['guard', 'outlasting the boss'], ['ice', 'softening every strike']])('a deck that drafts only %s can win: %s', (folder) => {
+  test.each([['fire', 'a few huge commits'], ['guard', 'outlasting the boss'], ['ice', 'softening every strike']])('a deck that drafts only %s can beat Act 1: %s', (folder) => {
     if (!planner) throw new Error('No planner bot');
     const all = CONTENT.drafts;
     const content = CONTENT as { drafts: Content['drafts'] };
     content.drafts = only((path) => path.startsWith(`${folder}/`));
     try {
-      const wins = Array.from({ length: 60 }, (_, i) => play(planner, `STYLE-${i}`)).filter((run) => run.cleared).length;
+      const wins = Array.from({ length: 60 }, (_, i) => play(planner, `STYLE-${i}`)).filter((run) => run.acts > 0).length;
       expect(wins / 60).toBeGreaterThan(0.75);
     } finally {
       content.drafts = all;

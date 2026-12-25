@@ -20,7 +20,7 @@
       <figcaption>The goal</figcaption>
       <ol>
         {#each goal.nodes as node, i (node.id)}
-          <li class={{ fresh: i >= now.nodes.length }}><span class="box" aria-hidden="true"></span>{node.message}</li>
+          <li class={{ fresh: i >= now.nodes.length }}><span class="box" aria-hidden="true"></span>{node.message}{node.refs.length > 0 ? ` (${node.refs.join(', ')})` : ''}</li>
         {/each}
       </ol>
     </figure>

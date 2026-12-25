@@ -59,8 +59,9 @@ const ARGUMENTS: Readonly<Record<string, Candidates>> = {
   branch: (run) => ['-d', '-D', ...otherBranches(run)],
   switch: (run) => [...otherBranches(run), '-c', '-'],
   checkout: (run) => [...otherBranches(run), '--ours', '--theirs', ...changed(run).loose],
+  stash: (run) => (repoOf(run).stash.length > 0 ? ['pop', 'list', 'drop', 'push'] : ['push', 'list']),
   merge: (run) => (repoOf(run).inProgress ? ['--abort', '--continue'] : otherBranches(run)),
-  revert: recentCommits,
+  revert: (run) => (repoOf(run).inProgress?.kind === 'revert' ? ['--abort', '--continue'] : recentCommits(run)),
   reset: () => ['--soft', '--mixed', '--hard', 'HEAD~1'],
 };
 

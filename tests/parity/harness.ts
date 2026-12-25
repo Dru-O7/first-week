@@ -5,20 +5,22 @@ import { mkdir, mkdtemp, readFile, readdir, rm, rmdir, writeFile } from 'node:fs
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { inflateSync } from 'node:zlib';
-import { commitById, conflictsOf, createRepo, editFiles, executeWords, headId } from '../../src/engine/index';
-import type { CommitId, ExecResult, FileVersion, Repo } from '../../src/engine/index';
+import { NO_MEMORY, commitById, conflictsOf, createRepo, editFiles, executeWords, headId } from '../../src/engine/index';
+import type { CommitId, ExecResult, FileVersion, Repo, RepoOptions, Tree } from '../../src/engine/index';
 
 /** `#3` in a command stands for the fourth commit HEAD has been on, so ids can differ between the two. */
 export type Step =
   | { readonly kind: 'edit'; readonly path: string }
   | { readonly kind: 'delete'; readonly path: string }
-  | { readonly kind: 'ignore' } // anywhere in a script: *.bug is ignored from the start
+  | { readonly kind: 'ignore' | 'autostash' | 'rerere' } // settings that hold for the whole script
   | { readonly kind: 'git'; readonly words: readonly string[] };
 export type Script = readonly Step[];
 
 export const START = ['fire/a', 'fire/b', 'guard/c'];
 
 const sha1 = (data: string | Buffer): string => createHash('sha1').update(data).digest('hex');
+/** Every edit has its own text, so files with the same text are the same version. */
+const version = (n: number): FileVersion => ({ id: `v${n}`, line: `v${n}` });
 const textOf = (file: FileVersion): string => `${file.id}\n`;
 const blobId = (text: string): string => sha1(`blob ${Buffer.byteLength(text)}\0${text}`);
 
@@ -49,6 +51,7 @@ interface Snapshot {
   readonly conflicts: Record<string, readonly [string | null, string | null]>;
   readonly workingTree: Record<string, string>;
   readonly paused: string | null;
+  readonly stash: readonly string[]; // the index and the files of every entry
 }
 
 const sorted = <T>(entries: Iterable<readonly [string, T]>): Record<string, T> =>
@@ -73,6 +76,7 @@ class Engine {
 
   snapshot(): Snapshot {
     const { repo } = this;
+    const files = (tree: Tree): string => treeId(new Map([...tree].map(([path, file]) => [path, blobId(textOf(file))])));
     const idOf = (file: FileVersion | null): string | null => (file ? blobId(textOf(file)) : null);
     const paused = repo.inProgress;
     return {
@@ -82,7 +86,8 @@ class Engine {
       index: sorted([...repo.index].map(([path, file]) => [path, blobId(textOf(file))])),
       conflicts: sorted([...conflictsOf(repo)].map(([path, c]) => [path, [idOf(c.ours), idOf(c.theirs)] as const])),
       workingTree: sorted([...repo.workingTree].map(([path, file]) => [path, file.id])),
-      paused: paused ? paused.kind : null,
+      paused: paused && paused.kind !== 'stash' ? paused.kind : null,
+      stash: repo.stash.map((entry) => `${files(entry.index)} ${files(entry.workingTree)}`),
     };
   }
 }
@@ -110,7 +115,7 @@ function readIndex(data: Buffer): readonly IndexEntry[] {
 class RealGit {
   readonly #canon = new Map<string, string>();
   #clock = 1_700_000_000;
-  constructor(readonly dir: string) {}
+  constructor(readonly dir: string, readonly settings: readonly string[]) {}
 
   run(args: readonly string[]): Promise<{ ok: boolean; out: string; err: string }> {
     this.#clock += 1;
@@ -120,7 +125,7 @@ class RealGit {
       GIT_AUTHOR_NAME: 'p', GIT_AUTHOR_EMAIL: 'p@example.invalid', GIT_COMMITTER_NAME: 'p', GIT_COMMITTER_EMAIL: 'p@example.invalid',
       GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date, GIT_EDITOR: 'true', LC_ALL: 'C', GIT_ADVICE: '0',
     };
-    const settings = ['-c', 'init.defaultBranch=main', '-c', 'pull.rebase=false', '-c', 'core.fsync=none', '-c', 'gc.auto=0', '-c', 'maintenance.auto=false'];
+    const settings = ['-c', 'init.defaultBranch=main', '-c', 'pull.rebase=false', '-c', 'core.fsync=none', '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', ...this.settings.flatMap((setting) => ['-c', setting])];
     return new Promise((resolve) => {
       execFile('git', [...settings, ...args], { cwd: this.dir, env }, (error, out, err) => resolve({ ok: !error, out, err }));
     });
@@ -137,20 +142,36 @@ class RealGit {
     if (path.includes('/')) await rmdir(dirname(join(this.dir, path))).catch(() => undefined);
   }
 
-  /** Learns a commit and everything behind it, straight from Git's object files. */
-  async learn(id: string): Promise<string> {
-    const known = this.#canon.get(id);
-    if (known !== undefined) return known;
+  /** Reads a commit straight from Git's object files. */
+  async #object(id: string): Promise<{ tree: string; parents: readonly string[]; title: string }> {
     const raw = inflateSync(await readFile(join(this.dir, '.git/objects', id.slice(0, 2), id.slice(2)))).toString('utf8');
     const text = raw.slice(raw.indexOf('\0') + 1);
     const split = text.indexOf('\n\n');
     const headers = text.slice(0, split).split('\n').map((line) => line.split(' '));
     const values = (name: string): string[] => headers.filter(([key]) => key === name).map(([, value = '']) => value);
+    return { tree: values('tree')[0] ?? '', parents: values('parent'), title: text.slice(split + 2).split('\n')[0] ?? '' };
+  }
+
+  /** Learns a commit and everything behind it. */
+  async learn(id: string): Promise<string> {
+    const known = this.#canon.get(id);
+    if (known !== undefined) return known;
+    const { tree, parents: behind, title } = await this.#object(id);
     const parents: string[] = [];
-    for (const parent of values('parent')) parents.push(await this.learn(parent));
-    const made = canon(values('tree')[0] ?? '', text.slice(split + 2).split('\n')[0] ?? '', parents);
+    for (const parent of behind) parents.push(await this.learn(parent));
+    const made = canon(tree, title, parents);
     this.#canon.set(id, made);
     return made;
+  }
+
+  /** A stash entry is a commit whose second parent holds the index. */
+  async #stash(): Promise<readonly string[]> {
+    const log = await readFile(join(this.dir, '.git/logs/refs/stash'), 'utf8').catch(() => '');
+    const ids = log.split('\n').filter(Boolean).map((line) => line.split(' ')[1] ?? '').reverse();
+    return Promise.all(ids.map(async (id) => {
+      const { tree, parents } = await this.#object(id);
+      return `${(await this.#object(parents[1] ?? '')).tree} ${tree}`;
+    }));
   }
 
   canonOf(id: string): string {
@@ -207,6 +228,7 @@ class RealGit {
       conflicts: sorted(conflicts),
       workingTree: sorted(working),
       paused,
+      stash: await this.#stash(),
     };
   }
 
@@ -218,7 +240,7 @@ class RealGit {
 
 const show = (step: Step): string => {
   if (step.kind === 'git') return `git ${step.words.join(' ')}`;
-  return step.kind === 'ignore' ? 'ignore *.bug' : `${step.kind} ${step.path}`;
+  return 'path' in step ? `${step.kind} ${step.path}` : `with ${step.kind}`;
 };
 export const showScript = (script: Script): string => script.map(show).join('\n');
 
@@ -233,10 +255,12 @@ function count(into: Map<string, number>, key: string): void {
 
 /** Plays a script in both. Returns what differed, or null when everything matched. */
 export async function compare(script: Script, coverage?: Coverage): Promise<string | null> {
-  const ignore = script.some((step) => step.kind === 'ignore') ? ['*.bug'] : [];
+  const uses = (kind: Step['kind']): boolean => script.some((step) => step.kind === kind);
+  const options = { ignore: uses('ignore') ? ['*.bug'] : [], autostash: uses('autostash'), rerere: uses('rerere') ? NO_MEMORY : null };
+  const settings = [...(options.autostash ? ['merge.autostash=true'] : []), `rerere.enabled=${uses('rerere')}`, 'rerere.autoupdate=true'];
   const dir = await mkdtemp(join(tmpdir(), 'parity-'));
   try {
-    return await play(script, new RealGit(dir), ignore, coverage);
+    return await play(script, new RealGit(dir, settings), options, coverage);
   } finally {
     await rm(dir, { recursive: true, force: true, maxRetries: 3 });
   }
@@ -248,15 +272,15 @@ class Pair {
   #version = START.length;
   private constructor(readonly engine: Engine, readonly real: RealGit, readonly coverage: Coverage | undefined) {}
 
-  static async start(real: RealGit, ignore: readonly string[], coverage?: Coverage): Promise<Pair> {
-    const files = new Map(START.map((path, i) => [path, { id: `v${i}`, line: 'burn 1' }] as const));
+  static async start(real: RealGit, options: RepoOptions, coverage?: Coverage): Promise<Pair> {
+    const files = new Map(START.map((path, i) => [path, version(i)] as const));
     await real.run(['init', '-q']);
     // The same rules as .gitignore, without adding a file to the working tree.
-    await real.write('.git/info/exclude', `${ignore.join('\n')}\n`);
+    await real.write('.git/info/exclude', `${(options.ignore ?? []).join('\n')}\n`);
     for (const [path, file] of files) await real.write(path, textOf(file));
     await real.run(['add', '.']);
     await real.run(['commit', '-q', '-m', 'start']);
-    const pair = new Pair(new Engine(createRepo(files, 'start', false, ignore)), real, coverage);
+    const pair = new Pair(new Engine(createRepo(files, 'start', options)), real, coverage);
     await pair.rememberHead();
     return pair;
   }
@@ -267,7 +291,7 @@ class Pair {
   }
 
   async touch(path: string, exists: boolean): Promise<void> {
-    const file = exists ? { id: `v${this.#version}`, line: 'burn 1' } : null;
+    const file = exists ? version(this.#version) : null;
     this.#version += 1;
     this.engine.repo = editFiles(this.engine.repo, [[path, file]]);
     await (file ? this.real.write(path, textOf(file)) : this.real.remove(path));
@@ -278,8 +302,13 @@ class Pair {
     const name = words[0] ?? '';
     count(result.ok ? this.coverage.ok : this.coverage.refused, name);
     if (result.problem?.kind === 'conflict') count(this.coverage.ok, `${name} conflict`);
-    if (result.ok && words[1] === '--abort') count(this.coverage.ok, 'abort');
-    if (result.ok && commitById(result.repo, headId(result.repo)).parents.length > 1) count(this.coverage.ok, 'on a merge commit');
+    if (words[1] === 'pop') count(result.ok ? this.coverage.ok : this.coverage.refused, 'stash pop');
+    if (result.problem?.kind === 'solved-before') count(this.coverage.ok, 'solved by rerere');
+    if (result.output.includes('Applied autostash.')) count(this.coverage.ok, 'autostash');
+    if (result.output.includes('Your changes are safe in the stash.')) count(this.coverage.ok, 'autostash conflict');
+    if (!result.ok) return;
+    if (words[1] === '--abort') count(this.coverage.ok, 'abort');
+    if (commitById(result.repo, headId(result.repo)).parents.length > 1) count(this.coverage.ok, 'on a merge commit');
   }
 
   /** Runs one command in both. Returns what differs. */
@@ -305,20 +334,18 @@ class Pair {
     return null;
   }
 
-  /** Once a file with conflict markers is staged it has several lines, which the engine's one-line files don't model. */
+  /** Once a file with conflict markers is staged or stashed it has several lines, which the engine's one-line files don't model. */
   hasStagedMarkers(): boolean {
-    return [...this.engine.repo.index.values()].some((file) => file.id.startsWith('conflict('));
+    const { index, stash } = this.engine.repo;
+    return [index, ...stash.map((entry) => entry.workingTree)].some((tree) => [...tree.values()].some(({ id }) => id.startsWith('conflict(')));
   }
 }
 
-async function play(script: Script, real: RealGit, ignore: readonly string[], coverage?: Coverage): Promise<string | null> {
-  const pair = await Pair.start(real, ignore, coverage);
+async function play(script: Script, real: RealGit, options: RepoOptions, coverage?: Coverage): Promise<string | null> {
+  const pair = await Pair.start(real, options, coverage);
   for (const [at, step] of script.entries()) {
-    if (step.kind === 'ignore') continue;
-    if (step.kind !== 'git') {
-      await pair.touch(step.path, step.kind === 'edit');
-      continue;
-    }
+    if (step.kind === 'edit' || step.kind === 'delete') await pair.touch(step.path, step.kind === 'edit');
+    if (step.kind !== 'git') continue;
     const difference = await pair.run(step.words);
     if (difference !== null) return `${difference}\n\nafter:\n${showScript(script.slice(0, at + 1))}`;
     if (pair.hasStagedMarkers()) return null;

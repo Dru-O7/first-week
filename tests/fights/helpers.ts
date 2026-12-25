@@ -14,6 +14,7 @@ export interface Setup {
   readonly relics?: readonly string[];
   readonly files?: readonly DeckFile[]; // more files in the deck
   readonly start?: RunStart;
+  readonly act?: number; // 0 for the first. Act 2 starts with 3 focus
 }
 
 export class Player {
@@ -66,12 +67,12 @@ export class Player {
   }
 
   /** Stands at a fork whose only path is this room, with some things already collected. */
-  static before(room: Room, { seed = 'TEST', mode = 'standard', relics = [], files = [], start = VETERAN }: Setup = {}): Player {
+  static before(room: Room, { seed = 'TEST', mode = 'standard', relics = [], files = [], start = VETERAN, act = 0 }: Setup = {}): Player {
     const player = new Player(seed, mode, { ...start, firstRun: false });
     const found = [...files, ...relics.map((id) => ({ path: relicPath(id), line: id }))];
     const map = found.length === 0 ? startMap(CONTENT.deck) : execute(lay(startMap(CONTENT.deck), found), 'git add . && git commit -m found').repo;
     const { undo: _undo, ...core } = player.state;
-    const next = openFork({ ...core, map, plan: [[room], [room]] }).core;
+    const next = openFork({ ...core, map, act, focus: core.focus + act, plan: [[room], [room]] }).core;
     player.state = { ...next, undo: { base: next, lines: [], used: 0 } };
     return player;
   }
@@ -83,3 +84,23 @@ export class Player {
 
 export const boss: Room = { kind: 'boss', branch: 'monolith-hall', enemy: 'monolith' };
 export const fightWith = (enemy: string): Room => ({ kind: 'fight', branch: 'here', enemy });
+export const act2 = (enemy: string, setup: Setup = {}): Player => Player.in(fightWith(enemy), { act: 1, ...setup });
+
+const has = (player: Player, folder: string): boolean => player.s.files.some((f) => f.folder === folder && !f.hidden && f.state !== 'staged');
+
+/** Commits one folder at a time, until focus or files run out or the enemy falls. */
+export function commitByFolder(player: Player, order: readonly string[], spare = 0): void {
+  for (const folder of order) {
+    if (player.state.phase.kind === 'fight' && player.fight.focus > spare && has(player, folder)) {
+      player.type(`git add ${folder}/ && git commit -m "${folder}"`);
+    }
+  }
+}
+
+export function playUntilOver(player: Player, turn: (player: Player) => void): Player {
+  for (let i = 0; i < 40 && player.state.phase.kind === 'fight'; i += 1) {
+    turn(player);
+    if (player.state.phase.kind === 'fight') player.type('end');
+  }
+  return player;
+}

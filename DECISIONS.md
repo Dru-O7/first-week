@@ -13,7 +13,7 @@ Choices made where [prd.md](prd.md) leaves something open, and places where the 
 
 - **`InProgress` has no `before` snapshot.** The PRD's sketch sends `--abort` back to a stored copy of the repository. Real `git merge --abort` keeps changes made to other files during the merge, so the engine does what Git does. `InProgress` holds the other commit and the default message instead.
 - **`ExecResult` has two extra fields.** `problem` says why a command was refused, so help text never has to parse Git's wording. `shown` lists the file versions a command printed, so the Mimic can be unmasked by anything that shows the real line, not only by `git diff`.
-- **Act 2 and 3 commands aren't in yet** (`stash`, `cherry-pick`, `rebase`, `fetch`, `pull`, `tag`). Until then they get the "real command, but this dungeon doesn't use it" reply.
+- **Act 3 commands aren't in yet** (`cherry-pick`, `rebase`, `fetch`, `pull`, `tag`). Until then they get the "real command, but this dungeon doesn't use it" reply.
 - **A branch counts as having an upstream when `origin` has a branch with the same name.** Real Git stores this separately.
 - **Extra forms that came cheaply:** `git commit <path>`, `git restore --source`, `git reset <path>`, `git merge --no-ff` and `--ff-only`. The parity test covers them.
 - **`git revert` takes one commit at a time**, and reverting a merge (`-m 1`) is left out.
@@ -31,7 +31,6 @@ Choices made where [prd.md](prd.md) leaves something open, and places where the 
 - **The dungeon's own map branches can't be moved or deleted.** Otherwise `git branch -D` at a fork could leave no way out.
 - **Losing on the wrong branch has its own explanation**, because "not enough block" would teach the wrong lesson.
 - **A few later items are in already** because saves and playtesting need them: the one-tab lock, the bug report button, the text view, the glossary, the "real Git" page and a simple death screen.
-- **A line kept from a merge conflict doesn't become the file's new base yet.** No Act 1 enemy causes conflicts, so this rule arrives with Act 2.
 - **Glossary words are underlined in the Duck's lines, the help below errors, and the menu.** They aren't underlined in Git's own output.
 
 ## The run (phase 4)
@@ -49,15 +48,14 @@ Choices made where [prd.md](prd.md) leaves something open, and places where the 
 - **Elites drop a relic instead of three files**, since the PRD lists only the relic for them.
 - **Camps add 2 to a file's first number**, so a file with two effects doesn't gain twice as much.
 - **Stars:** fight 1, chest 1, elite 2, incident 2, boss 3. Beating the boss pushes them, because no camp follows it yet.
-- **Eight of the ten relics are in.** rerere and autostash act on merges with conflicts and on stashes, so they come with Act 2.
-- **Five relics and twelve files can turn up from the start.** The rest unlock with banked stars and are different, not stronger.
+- **Six relics and twelve files can turn up from the start.** The rest unlock with banked stars and are different, not stronger.
 - **The `.gitignore` relic uses real ignore rules in the engine**, checked against real Git. Ignored files are also skipped by `git clean` and `git status`, as in Git.
 
 ### Lessons and incidents
 
 - **Lessons are data:** steps that set up a small repository, goals, and hints. Incidents work the same way and are built from the seed.
 - **The lessons before each enemy:** Gremlin (stage a folder, clean), Imp (stage a folder), Mimic (diff, restore), Monolith (stage a folder, unstage).
-- **Two of the six incidents are in:** Leaked secret and Bad release. The other four need Act 2 and 3 commands.
+- **Act 1 has two of the six incidents:** Leaked secret and Bad release.
 - **`git revert` has no lesson of its own.** Bad release and the Duck teach it.
 - **Practice after two losses** plays that enemy's lessons without the fight. It's only offered when no run is saved, so it can't overwrite one.
 
@@ -69,4 +67,39 @@ Choices made where [prd.md](prd.md) leaves something open, and places where the 
 
 ### Saves
 
-- **Run saves are at version 2.** A run saved by phase 3 is set aside with a message. Profiles from phase 3 still load.
+- **Run saves are at version 3.** A run saved by an earlier phase is set aside with a message. Profiles from phase 3 on still load.
+
+## The Branches (phase 5)
+
+### Git
+
+- **`git stash drop` is in, though the PRD doesn't list it.** When a pop ends in a conflict, Git keeps the entry and tells you to drop it, so that has to work.
+- **`rerere` and `autostash` are engine settings**, like the real `rerere.enabled` and `merge.autoStash`. The two relics only switch them on, and the parity test runs scripts with them on and off.
+- **What rerere remembers lasts for the whole run**, across fights.
+- **`git checkout -b <name>` in the middle of a merge drops the merge and keeps the conflict**, because real Git does. `git switch -c` refuses instead.
+
+### Enemies
+
+- **Enemies are still only data.** Groups, protected branches, moves made every turn and regrowing heads are settings any enemy could have.
+- **A protected branch refuses commits made directly on it.** Merge commits, fast-forwards and moving it back are fine. The refusal says that hosting services add this rule and Git doesn't.
+- **The Mirror Knight can't commit while the player stands on `mirror`.** It works from its own worktree, and Git won't check out one branch in two worktrees. It copies a file from the latest commit the player made themselves on `main`, never a bug.
+- **The Saboteur's commit is a real `git commit <path>`**, so it fails in the middle of a merge, on a protected branch, and when the `.gitignore` relic ignores `*.bug`.
+- **Heads grow back after the enemies have struck.** A head that is down doesn't strike that turn.
+- **An elite group has 50% more HP on every body, but only the first one gets the extra move.**
+- **Block is shared.** Strikes use it up one after another.
+
+### Rules
+
+- **A line kept from a merge conflict becomes the file's base line** for the rest of the run, as the PRD says. It is written to the map when the fight is won.
+- **Files whose changes sit in the stash aren't drawn again** and don't count towards the limit of eight. Otherwise a pop would keep running into newer changes.
+- **From Act 2 the Duck answers a hard reset with the stash.** In Act 1 it says to commit.
+
+### Map
+
+- **Act 2 always offers a camp at its first fork.** Players come out of the Monolith fight hurt, and half of the runs that reached Act 2 with the "reads enemy moves" bot on Hard had 11 HP or less. The PRD only asks for a camp somewhere in each act, so HP isn't refilled between acts.
+- **Each act uses two incidents.** Act 2 picks its two out of Wrong branch, Interrupted work and Two truths. Lost and found needs the reflog, so it comes with Act 3.
+- **Beating the last act there is ends the run.** For now that's Act 2.
+
+### Balance
+
+- **All Act 2 numbers are the PRD's.** The only target that covers Act 2 is for a whole run, and that needs Act 3.

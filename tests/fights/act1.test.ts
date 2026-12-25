@@ -1,27 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import type { GameEvent } from '../../src/game/index';
-import { Player } from './helpers';
+import { Player, commitByFolder, playUntilOver } from './helpers';
 
 const kinds = (events: readonly GameEvent[]): readonly string[] => events.map((event) => event.type);
-const has = (player: Player, folder: string): boolean => player.s.files.some((f) => f.folder === folder && !f.hidden && f.state !== 'staged');
-
-/** Commits one folder at a time, until focus or files run out or the enemy falls. */
-function commitByFolder(player: Player, order: readonly string[]): void {
-  for (const folder of order) {
-    if (player.state.phase.kind === 'fight' && player.fight.focus > 0 && has(player, folder)) {
-      player.type(`git add ${folder}/ && git commit -m "${folder}"`);
-    }
-  }
-}
-
-function playUntilOver(player: Player, turn: (player: Player) => void): Player {
-  for (let i = 0; i < 40 && player.state.phase.kind === 'fight'; i += 1) {
-    turn(player);
-    if (player.state.phase.kind === 'fight') player.type('end');
-  }
-  return player;
-}
-
 describe('Sleepy Slime', () => {
   test('two commands do 15 damage and win', () => {
     const player = new Player();

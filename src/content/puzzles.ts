@@ -1,9 +1,19 @@
-import type { Check, DeckFile, PuzzleDef, PuzzleId } from '../game/index';
+import type { Check, DeckFile, PuzzleDef, PuzzleId, PuzzleStep } from '../game/index';
 
 const file = (path: string, line: string): DeckFile => ({ path, line });
 const staged = (path: string, is = true): Check => ({ kind: 'staged', path, is });
 const committed = (path: string, line: string | null): Check => ({ kind: 'committed', path, line });
 const working = (path: string, line: string | null): Check => ({ kind: 'working', path, line });
+
+const tip = (branch: string, path: string, line: string): Check => ({ kind: 'tip', branch, path, line });
+const on = (branch: string): Check => ({ kind: 'on', branch });
+const joined = (branch: string, is = true): Check => ({ kind: 'joined', branch, is });
+const conflict = (path: string, is = true): Check => ({ kind: 'conflict', path, is });
+const paused = (is = true): Check => ({ kind: 'paused', is });
+const stashed = (count: number): Check => ({ kind: 'stashed', count });
+
+const edit = (path: string, line: string): PuzzleStep => ({ kind: 'edit', path, line });
+const run = (line: string): PuzzleStep => ({ kind: 'run', line });
 
 const FIRE = ['fire/ember', 'fire/torch', 'fire/spark', 'fire/flare'] as const;
 const GUARD = ['guard/oak', 'guard/iron', 'guard/shell', 'guard/wall'] as const;
@@ -97,6 +107,137 @@ const lessons: readonly PuzzleDef[] = [
       ],
     }),
   },
+  // ---- Act 2 ----
+  {
+    id: 'merge',
+    kind: 'lesson',
+    name: 'Bring it over',
+    story: 'Good work was committed on `forge`, but you stand on `main`. Bring it here.',
+    room: 'lesson',
+    build: () => ({
+      files: [file('fire/ember', 'burn 4')],
+      steps: [run('git switch -c forge'), edit('fire/ember', 'burn 7'), run('git commit -am "hotter"'), run('git switch main')],
+      goals: [{ say: '`main` has the commit from `forge`', all: [tip('main', 'fire/ember', 'burn 7')] }],
+      hints: [
+        { when: [on('main')], say: '`git merge` brings another branch\'s commits into the one you\'re on.', command: 'git merge forge' },
+        { when: [on('forge')], say: 'A merge changes the branch you stand on, so go to `main` first.', command: 'git switch main' },
+      ],
+    }),
+  },
+  {
+    id: 'sides',
+    kind: 'lesson',
+    name: 'Two versions',
+    story: '`main` and `forge` both changed `fire/ember`, so this merge stopped halfway. Keep the line that burns.',
+    room: 'lesson',
+    build: () => ({
+      files: [file('fire/ember', 'burn 4')],
+      steps: [
+        run('git switch -c forge'), edit('fire/ember', 'burn 7'), run('git commit -am "hotter"'), run('git switch main'),
+        edit('fire/ember', 'hurt 4'), run('git commit -am "oops"'), run('git merge forge'),
+      ],
+      goals: [
+        { say: '`main` says `burn 7`', all: [tip('main', 'fire/ember', 'burn 7')] },
+        { say: 'The merge is finished', all: [paused(false), joined('forge')] },
+      ],
+      hints: [
+        { when: [conflict('fire/ember'), working('fire/ember', 'burn 7')], say: 'That\'s the right line. Stage it, so Git knows you\'ve decided.', command: 'git add fire/ember' },
+        { when: [conflict('fire/ember')], say: '`--ours` is the branch you\'re on. `--theirs` is the one coming in.', command: 'git checkout --theirs fire/ember' },
+        { when: [paused(), staged('fire/ember')], say: 'Everything is settled. A commit finishes the merge.', command: 'git commit --no-edit' },
+        { when: [paused(false), joined('forge', false)], say: 'Start the merge again. This time you know what to keep.', command: 'git merge forge' },
+      ],
+    }),
+  },
+  {
+    id: 'abort',
+    kind: 'lesson',
+    name: 'Never mind',
+    story: 'Someone started merging `swamp` into `main`. Both of its lines are bugs, so call the whole thing off.',
+    room: 'lesson',
+    build: () => ({
+      files: [file('fire/ember', 'burn 4'), file('guard/oak', 'block 4')],
+      steps: [
+        run('git switch -c swamp'), edit('fire/ember', 'hurt 6'), edit('guard/oak', 'hurt 2'), run('git commit -am "smells funny"'), run('git switch main'),
+        edit('fire/ember', 'burn 5'), run('git commit -am "fresh air"'), run('git merge swamp'),
+      ],
+      goals: [{ say: 'No merge is going on, and `main` is as it was', all: [paused(false), on('main'), committed('fire/ember', 'burn 5'), working('guard/oak', 'block 4')] }],
+      hints: [{ when: [paused()], say: '`git merge --abort` goes back to before the merge.', command: 'git merge --abort' }],
+    }),
+  },
+  {
+    id: 'stash',
+    kind: 'lesson',
+    name: 'Out of sight',
+    story: 'You have unfinished work, and something is about to sweep this room. Put the work away without committing it.',
+    room: 'lesson',
+    build: () => ({
+      files: [file('fire/ember', 'burn 4'), file('fire/torch', 'burn 4')],
+      steps: [edit('fire/ember', 'burn 6'), edit('fire/torch', 'burn 5')],
+      goals: [
+        { say: 'Your work is in the stash', all: [stashed(1)] },
+        { say: 'The working tree is clean', all: [working('fire/ember', 'burn 4'), working('fire/torch', 'burn 4')] },
+      ],
+      hints: [{ when: [stashed(0), working('fire/ember', 'burn 6')], say: '`git stash` puts your uncommitted changes away and leaves a clean tree.', command: 'git stash' }],
+    }),
+  },
+  {
+    id: 'pop',
+    kind: 'lesson',
+    name: 'Back again',
+    story: 'The sweeping is over. Your unfinished `fire/ember` is still in the stash.',
+    room: 'lesson',
+    build: () => ({
+      files: [file('fire/ember', 'burn 4')],
+      steps: [edit('fire/ember', 'burn 6'), run('git stash')],
+      goals: [{ say: '`fire/ember` says `burn 6` again, and the stash is empty', all: [working('fire/ember', 'burn 6'), stashed(0)] }],
+      hints: [{ when: [stashed(1)], say: '`git stash pop` brings back what you put away last.', command: 'git stash pop' }],
+    }),
+  },
+  {
+    id: 'log',
+    kind: 'lesson',
+    name: 'Who did this?',
+    story: 'One of these commits brought in `oops.bug`. Find it in the log and undo that one, not the newest.',
+    room: 'lesson',
+    build: () => ({
+      files: [file('fire/ember', 'burn 4'), file('fire/torch', 'burn 4')],
+      steps: [
+        edit('fire/ember', 'burn 5'), run('git commit -am "warmer"'),
+        edit('oops.bug', 'hurt 4'), run('git add oops.bug'), run('git commit -m "tiny cleanup"'),
+        edit('fire/torch', 'burn 6'), run('git commit -am "brighter"'),
+      ],
+      goals: [
+        { say: '`oops.bug` is gone from your current commit', all: [committed('oops.bug', null)] },
+        { say: 'The good commits still count', all: [committed('fire/ember', 'burn 5'), committed('fire/torch', 'burn 6'), { kind: 'kept' }] },
+      ],
+      hints: [
+        {
+          when: [{ kind: 'kept' }, committed('oops.bug', 'hurt 4')],
+          say: '`git log` lists commits and their ids. "tiny cleanup" sits one before HEAD.',
+          command: 'git revert HEAD~1',
+        },
+      ],
+    }),
+  },
+  {
+    id: 'amend',
+    kind: 'lesson',
+    name: 'One more thing',
+    story: 'You committed `fire/ember` and forgot `fire/torch`. Make them one commit, without adding a second one.',
+    room: 'lesson',
+    build: () => ({
+      files: [file('fire/ember', 'burn 4'), file('fire/torch', 'burn 4')],
+      steps: [edit('fire/ember', 'burn 6'), run('git commit -am "big fire"'), edit('fire/torch', 'burn 5')],
+      goals: [
+        { say: 'Both files are in your last commit', all: [committed('fire/ember', 'burn 6'), committed('fire/torch', 'burn 5')] },
+        { say: 'There are still only two commits', all: [{ kind: 'commits', count: 2 }] },
+      ],
+      hints: [
+        { when: [{ kind: 'commits', count: 2 }, staged('fire/torch', false), working('fire/torch', 'burn 5')], say: 'Stage the file you forgot.', command: 'git add fire/torch' },
+        { when: [{ kind: 'commits', count: 2 }, staged('fire/torch')], say: '`--amend` replaces your last commit with a better one.', command: 'git commit --amend --no-edit' },
+      ],
+    }),
+  },
 ];
 
 const incidents: readonly PuzzleDef[] = [
@@ -172,6 +313,101 @@ const incidents: readonly PuzzleDef[] = [
             say: `\`git revert\` undoes one commit. \`${back}\` is ${twice ? 'two commits' : 'one commit'} before HEAD.`,
             command: `git revert ${back}`,
           },
+        ],
+      };
+    },
+  },
+  // ---- Act 2 ----
+  {
+    id: 'wrong-branch',
+    kind: 'incident',
+    name: 'Wrong branch',
+    story: 'The last commit on `main` was meant for `feature`. Move it there, and leave `main` as it was before.',
+    room: 'crooked-bridge',
+    build: (pick) => {
+      const moved = pick(FIRE);
+      const other = pick(GUARD);
+      const line = `burn ${pick([6, 7, 8])}`;
+      const ahead = pick([true, false]);
+      const own: readonly PuzzleStep[] = ahead ? [edit(other, 'block 6'), run('git commit -am "started the feature"')] : [];
+      const mine: readonly Check[] = ahead ? [tip('feature', other, 'block 6')] : [];
+      return {
+        files: [file(moved, 'burn 4'), file(other, 'block 4')],
+        steps: [run('git switch -c feature'), ...own, run('git switch main'), edit(moved, line), run(`git commit -am "${pick(['new fire', 'half a feature', 'wrong window'])}"`)],
+        goals: [
+          { say: `\`feature\` has \`${moved}\` as \`${line}\``, all: [tip('feature', moved, line), ...mine] },
+          { say: `\`main\` says \`burn 4\` again`, all: [tip('main', moved, 'burn 4')] },
+        ],
+        hints: [
+          { when: [on('main'), tip('main', moved, line), tip('feature', moved, 'burn 4')], say: 'Go where the commit belongs.', command: 'git switch feature' },
+          { when: [on('feature'), tip('main', moved, line), tip('feature', moved, 'burn 4')], say: '`main` holds the commit you want, so merge it in here.', command: 'git merge main' },
+          { when: [on('feature'), tip('main', moved, line), tip('feature', moved, line)], say: 'It arrived. Now go back and clean up `main`.', command: 'git switch main' },
+          { when: [on('main'), tip('main', moved, line), tip('feature', moved, line)], say: '`git reset --hard HEAD~1` moves the branch back one commit. `feature` keeps it.', command: 'git reset --hard HEAD~1' },
+        ],
+      };
+    },
+  },
+  {
+    id: 'interrupted',
+    kind: 'incident',
+    name: 'Interrupted work',
+    story: 'You\'re halfway through something when `hotfix` breaks. Undo its last commit, then pick up your work where you left it.',
+    room: 'ringing-hall',
+    build: (pick) => {
+      const work = pick(GUARD);
+      const broken = pick(FIRE);
+      const half = `block ${pick([6, 7, 8])}`;
+      const bug = `hurt ${pick([3, 4, 5])}`;
+      return {
+        files: [file(broken, 'burn 4'), file(work, 'block 4')],
+        steps: [
+          run('git switch -c hotfix'), edit(work, 'block 5'), run('git commit -am "thicker"'),
+          edit(broken, bug), run(`git commit -am "${pick(['ship it', 'should be fine', 'friday release'])}"`),
+          run('git switch main'), edit(work, half),
+        ],
+        goals: [
+          { say: `\`hotfix\` says \`burn 4\` in \`${broken}\``, all: [tip('hotfix', broken, 'burn 4'), tip('hotfix', work, 'block 5')] },
+          { say: `You're on \`main\`, and \`${work}\` says \`${half}\`, not committed`, all: [on('main'), working(work, half), committed(work, 'block 4')] },
+        ],
+        hints: [
+          { when: [on('main'), tip('hotfix', broken, bug), working(work, half), stashed(0)], say: 'Git won\'t switch while that file is in the way. Put your work aside.', command: 'git stash' },
+          { when: [on('main'), tip('hotfix', broken, bug), stashed(1)], say: 'Your work is safe. Now go and fix `hotfix`.', command: 'git switch hotfix' },
+          { when: [on('hotfix'), tip('hotfix', broken, bug)], say: 'The newest commit broke it, and that\'s HEAD.', command: 'git revert HEAD' },
+          { when: [on('hotfix'), tip('hotfix', broken, 'burn 4'), stashed(1)], say: 'Fixed. Go back to where you were working.', command: 'git switch main' },
+          { when: [on('main'), tip('hotfix', broken, 'burn 4'), stashed(1)], say: 'Take your work out of the stash.', command: 'git stash pop' },
+        ],
+      };
+    },
+  },
+  {
+    id: 'truths',
+    kind: 'incident',
+    name: 'Two truths',
+    story: 'Two branches disagree about one file. A note on the wall says which line is right. Merge both and keep that one.',
+    room: 'hall-of-truths',
+    build: (pick) => {
+      const path = pick(FIRE);
+      const left = `burn ${pick([5, 6])}`;
+      const right = `burn ${pick([7, 8])}`;
+      const side = pick(['left', 'right'] as const);
+      const wanted = side === 'left' ? left : right;
+      const flag = side === 'left' ? '--ours' : '--theirs';
+      return {
+        files: [file(path, 'burn 4'), file('guard/oak', 'block 4')],
+        steps: [
+          run('git switch -c left'), edit(path, left), run('git commit -am "the left truth"'),
+          run('git switch main'), run('git switch -c right'), edit(path, right), run('git commit -am "the right truth"'), run('git switch main'),
+        ],
+        goals: [
+          { say: '`left` and `right` are both merged into `main`', all: [on('main'), joined('left'), joined('right')] },
+          { say: `The note: \`${path}\` must say \`${wanted}\``, all: [committed(path, wanted)] },
+        ],
+        hints: [
+          { when: [on('main'), joined('left', false), joined('right', false), paused(false)], say: 'Start with one side. Nothing is in its way yet.', command: 'git merge left' },
+          { when: [on('main'), joined('left'), joined('right', false), paused(false)], say: 'Now the other side. Both changed one file, so this one will stop.', command: 'git merge right' },
+          { when: [conflict(path), working(path, wanted)], say: 'That\'s what the note says. Stage it.', command: `git add ${path}` },
+          { when: [conflict(path), joined('left')], say: `You already have \`left\`, so \`${flag}\` is the line the note asks for.`, command: `git checkout ${flag} ${path}` },
+          { when: [paused(), conflict(path, false)], say: 'Nothing is left to settle. Finish the merge.', command: 'git commit --no-edit' },
         ],
       };
     },

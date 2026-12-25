@@ -14,10 +14,10 @@
     <span class="path">{file.path}</span>
     <div class="sides">
       <button type="button" onclick={() => onside(file, 'ours')}>
-        <span>yours</span><b>{file.sides.ours ?? 'deleted'}</b>
+        <span>{file.sides.here} (ours)</span><b>{file.sides.ours ?? 'deleted'}</b>
       </button>
       <button type="button" onclick={() => onside(file, 'theirs')}>
-        <span>{file.sides.label}</span><b>{file.sides.theirs ?? 'deleted'}</b>
+        <span>{file.sides.there} (theirs)</span><b>{file.sides.theirs ?? 'deleted'}</b>
       </button>
     </div>
   </div>

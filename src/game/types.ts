@@ -7,7 +7,9 @@ export type Move =
   | { readonly kind: 'strike'; readonly amount: number }
   | { readonly kind: 'git'; readonly command: string }
   | { readonly kind: 'drop'; readonly name: string; readonly line: string } // an untracked file: typo.bug
-  | { readonly kind: 'disguise'; readonly line: string }; // what one of the next cards really says
+  | { readonly kind: 'disguise'; readonly line: string } // what one of the next cards really says
+  | { readonly kind: 'sabotage'; readonly name: string; readonly line: string; readonly message: string } // a commit on the player's branch
+  | { readonly kind: 'crack'; readonly line: string }; // commits a spoiled copy of the player's latest work to its own branch
 
 export interface DeckFile {
   readonly path: Path;
@@ -17,9 +19,16 @@ export interface DeckFile {
 export interface EnemyDef {
   readonly id: EnemyId;
   readonly name: string;
-  readonly hp: number;
+  readonly hp: number; // of each body
   readonly armour: number;
   readonly moves: readonly Move[];
+  readonly always?: Move; // what it also does every turn
+  readonly stands: readonly string[]; // the branch each of its bodies stands on
+  readonly body?: string; // what one of several bodies is called
+  readonly start?: string; // where the player starts, when that isn't `main`
+  readonly locked?: boolean; // its branches are protected: changes only arrive by merge
+  readonly regrows?: boolean; // fallen bodies come back at the end of the turn, unless all are down
+  readonly rule?: string; // what's special about this fight, in one sentence
   readonly prompt: string; // the name in front of the commands it types
   readonly rooms: readonly string[]; // branch names for its room on the map
   readonly lair: string; // the branch name when it's an elite
@@ -47,6 +56,8 @@ export interface Powers {
   readonly signed?: boolean; // a commit of one file ignores armour
   readonly foresight?: boolean; // shows two moves
   readonly charm?: boolean; // dying rewinds the fight, once
+  readonly autostash?: boolean; // merging puts uncommitted changes aside
+  readonly rerere?: boolean; // conflicts solved before solve themselves
 }
 
 export type RelicId = string;
@@ -70,7 +81,14 @@ export type Check =
   | { readonly kind: 'staged'; readonly path: Path; readonly is: boolean }
   | { readonly kind: 'read' } // nothing is shown as ??? any more
   | { readonly kind: 'kept' } // no commit from the start has left the history
-  | { readonly kind: 'never'; readonly path: Path }; // in no commit behind HEAD
+  | { readonly kind: 'never'; readonly path: Path } // in no commit behind HEAD
+  | { readonly kind: 'on'; readonly branch: string } // HEAD is on this branch
+  | { readonly kind: 'tip'; readonly branch: string; readonly path: Path; readonly line: string } // in a branch's last commit
+  | { readonly kind: 'joined'; readonly branch: string; readonly is: boolean } // the branch is part of HEAD's history
+  | { readonly kind: 'conflict'; readonly path: Path; readonly is: boolean }
+  | { readonly kind: 'paused'; readonly is: boolean }
+  | { readonly kind: 'stashed'; readonly count: number }
+  | { readonly kind: 'commits'; readonly count: number }; // behind HEAD, itself included
 
 export interface Goal {
   readonly say: string;
@@ -114,11 +132,13 @@ export interface PuzzleState {
 }
 
 export interface Act {
+  readonly name: string;
   readonly enemies: readonly EnemyId[];
   readonly opener: EnemyId; // always offered at the first fork
   readonly boss: EnemyId;
   readonly incidents: readonly PuzzleId[];
   readonly camps: readonly string[]; // branch names
+  readonly campFirst: boolean; // the first fork offers one, for players who come out of a boss fight
   readonly lastCamp: string;
   readonly chests: readonly string[];
 }
@@ -126,7 +146,7 @@ export interface Act {
 export interface Content {
   readonly enemies: Readonly<Record<EnemyId, EnemyDef>>;
   readonly firstEnemy: EnemyId; // only met on a first run
-  readonly act: Act;
+  readonly acts: readonly Act[];
   readonly deck: readonly DeckFile[];
   readonly drafts: readonly DraftFile[];
   readonly relics: Readonly<Record<RelicId, RelicDef>>;
@@ -148,6 +168,9 @@ export interface EnemyState {
   readonly maxHp: number;
   readonly armour: number;
   readonly moves: readonly Move[];
+  readonly always: Move | null;
+  readonly regrows: boolean;
+  readonly regrown: number; // HP that came back
   readonly beaten: boolean;
   readonly step: number; // how many moves it has made
   readonly chill: number;
@@ -169,7 +192,9 @@ export interface FightState {
   readonly rules: FightRules;
   readonly repo: Repo;
   readonly enemies: readonly EnemyState[];
-  readonly deck: readonly DeckFile[];
+  readonly home: string; // the branch the player started on
+  readonly locked: readonly string[]; // protected branches
+  readonly deck: readonly DeckFile[]; // lines kept from a conflict become the new base lines
   readonly turn: number;
   readonly focus: number;
   readonly block: number;
@@ -201,9 +226,11 @@ export interface LostWork {
 export interface DeathCause {
   readonly enemy: EnemyId;
   readonly by: 'strike' | 'bugs';
+  readonly strength: number; // of the last strikes together
   readonly lost: readonly Path[]; // when it happened in the last two turns
   readonly lostTo: string | null;
-  readonly away: string | null; // where HEAD was, when that wasn't the enemy's branch
+  readonly away: string | null; // where HEAD was, when work there never reached the enemy
+  readonly stood: string; // the enemy's branch
 }
 
 export type Phase =
@@ -233,7 +260,9 @@ export interface RunCore {
   readonly streams: Streams;
   /** The map is a repository. Its `main` holds the deck, the relics and the stars. */
   readonly map: Repo;
+  readonly act: number; // 0 for the first
   readonly plan: readonly (readonly Room[])[]; // the act's seven steps
+  readonly past: readonly string[]; // paths of earlier acts
   readonly cleared: number; // steps done
   readonly room: Room; // the current or last one
   readonly fresh: readonly Path[]; // drafted files that haven't turned up in a fight yet
@@ -244,6 +273,7 @@ export interface RunCore {
   readonly charmUsed: boolean;
   readonly commits: readonly LoggedCommit[];
   readonly lost: LostWork;
+  readonly solved: readonly (readonly [string, string])[]; // rerere's memory: a conflict's lines, and the one that was kept
   readonly gudUsed: boolean;
 }
 
@@ -263,7 +293,7 @@ export type Action =
   | { readonly type: 'undo' };
 
 export type Refusal = 'no-focus' | 'too-long' | 'message-too-long' | 'path-fixed' | 'run-over' | 'no-undo' | 'no-turn'
-  | 'one-only' | 'stay-here' | 'no-connection' | 'push-first' | 'not-in-deck' | 'only-at-camp' | 'nothing-to-skip';
+  | 'protected' | 'one-only' | 'stay-here' | 'no-connection' | 'push-first' | 'not-in-deck' | 'only-at-camp' | 'nothing-to-skip';
 export type Secret = 'gud' | 'gud-again' | 'sudo' | 'rm-rf';
 
 /** What happened, in order. The UI plays these back and never works out a rule. */
@@ -271,7 +301,7 @@ export type GameEvent =
   | { readonly type: 'command'; readonly line: string; readonly ok: boolean; readonly changed: boolean; readonly cost: number; readonly output: readonly string[]; readonly problem: GitProblem | null }
   | { readonly type: 'refused'; readonly line: string; readonly why: Refusal }
   | { readonly type: 'secret'; readonly line: string; readonly secret: Secret }
-  | { readonly type: 'landed'; readonly commits: readonly { readonly id: CommitId; readonly message: string; readonly bugs: number }[] }
+  | { readonly type: 'landed'; readonly commits: readonly { readonly id: CommitId; readonly message: string; readonly bugs: number; readonly byEnemy: boolean }[] }
   | { readonly type: 'hit'; readonly enemy: number; readonly commit: CommitId; readonly damage: number }
   | { readonly type: 'healed'; readonly enemy: number; readonly amount: number }
   | { readonly type: 'block'; readonly amount: number }
@@ -284,6 +314,9 @@ export type GameEvent =
   | { readonly type: 'enemy-command'; readonly enemy: number; readonly line: string; readonly ok: boolean; readonly output: readonly string[]; readonly lost: readonly Path[] }
   | { readonly type: 'dropped'; readonly enemy: number; readonly path: Path | null; readonly ignored: boolean }
   | { readonly type: 'disguised'; readonly enemy: number }
+  | { readonly type: 'enemy-commit'; readonly enemy: number; readonly line: string; readonly branch: string; readonly path: Path | null; readonly says: string; readonly ok: boolean; readonly output: readonly string[] } // path: null when it found nothing to copy
+  | { readonly type: 'regrown'; readonly enemy: number }
+  | { readonly type: 'kept'; readonly path: Path; readonly line: string } // out of a merge conflict
   | { readonly type: 'drawn'; readonly paths: readonly Path[] }
   | { readonly type: 'won'; readonly enemy: EnemyId; readonly fight: FightState }
   | { readonly type: 'hooked'; readonly line: string; readonly paths: readonly Path[] }
@@ -302,6 +335,7 @@ export type GameEvent =
   | { readonly type: 'dropped-file'; readonly path: Path }
   | { readonly type: 'practised' }
   | { readonly type: 'died'; readonly cause: DeathCause }
+  | { readonly type: 'act'; readonly act: number; readonly focus: number }
   | { readonly type: 'cleared' }
   | { readonly type: 'undone'; readonly line: string };
 

@@ -6,7 +6,7 @@
   import Dialog from './Dialog.svelte';
   import Duck from './Duck.svelte';
   import Ending from './Ending.svelte';
-  import EnemyPanel from './EnemyPanel.svelte';
+  import FoePanel from './FoePanel.svelte';
   import Menu from './Menu.svelte';
   import MessageBox from './MessageBox.svelte';
   import Offers from './Offers.svelte';
@@ -17,7 +17,7 @@
   import TextView from './TextView.svelte';
   import Trays from './Trays.svelte';
   import { time } from './ui.svelte';
-  import { plain } from './words';
+  import { plain, tellFight } from './words';
 
   let { app, view, run }: { app: App; view: AppView; run: RunView } = $props();
 
@@ -73,6 +73,13 @@
     }
   }
 
+  /** Tapping one side of a conflict keeps it and tells Git so. */
+  function keep(file: FileFact, side: 'ours' | 'theirs'): void {
+    const line = file.sides?.[side] ?? null;
+    if (line === null) bar?.fill(`git rm ${file.path}`);
+    else bar?.fill(file.line === line ? `git add ${file.path}` : `git checkout --${side} ${file.path} && git add ${file.path}`);
+  }
+
   const events = $derived(view.events);
   const hurt = $derived(events.some((event) => (event.type === 'strike' || event.type === 'bug-pain') && event.amount > 0));
   const flicker = $derived(events.some((event) => event.type === 'secret' && event.secret === 'rm-rf'));
@@ -80,7 +87,7 @@
   const spoken = $derived.by(() => {
     const last = view.log.at(-1)?.beat;
     const said = view.log.filter((entry) => entry.beat === last).flatMap((entry) => [...entry.output, entry.help?.say ?? '']);
-    const next = run.scene.kind === 'fight' && run.phase === 'fight' ? run.scene.enemies.map((e) => `${e.name}, HP ${e.hp}. Next: ${e.move.label}. ${e.move.effect}`) : [];
+    const next = run.scene.kind === 'fight' && run.phase === 'fight' ? tellFight(run.scene) : [];
     return plain([...said, ...next, run.ending?.why.join(' ') ?? ''].filter(Boolean).join(' '));
   });
 </script>
@@ -101,11 +108,11 @@
       <Sprite name="star" /><span><span class="word">Stars&nbsp;</span>{run.stars.total}{#if run.stars.unpushed > 0}<span class="unpushed">, {run.stars.unpushed} not pushed</span>{/if}</span>
     </span>
     {#if run.relics.length > 0}<button type="button" class="menu relics" onclick={() => (open = 'relics')}><span class="relic"><Sprite name="relic" /></span><span><span class="word">Relics&nbsp;</span>{run.relics.length}</span></button>{/if}
-    <span class={['stat', 'room', { fighting: run.phase === 'fight' }]}><span class="act">Act 1,&nbsp;</span>{run.room === 0 ? 'the way in' : `room ${run.room}/${run.rooms}`}</span>
+    <span class={['stat', 'room', { fighting: run.phase === 'fight' }]}><span class="act">Act {run.act},&nbsp;</span>{run.room === 0 ? 'the way in' : `room ${run.room}/${run.rooms}`}</span>
     <button type="button" class="menu" onclick={() => (open = 'menu')}>Menu</button>
   </header>
 
-  <main>
+  <main class={{ solving: run.puzzle !== null, settling: scene.kind === 'fight' && run.paused !== null && !run.ending }}>
     <div class={['stage', { fight: scene.kind === 'fight', over: run.ending !== null && !finale, tucked: !finale && (run.offers.length > 0 || run.camp !== null || run.puzzle?.kind === 'lesson') }]}>
       {#if view.textView}
         <TextView {scene} ondoor={(branch) => bar?.fill(`git switch ${branch}`)} />
@@ -114,8 +121,8 @@
       {/if}
       {#if scene.kind === 'fight'}
         <div class="enemies">
-          {#each scene.enemies as enemy (enemy.id)}<EnemyPanel {enemy} over={run.ending !== null} />{/each}
-          {#if run.bugPain > 0}<p class="pain">A bug in your current commit costs {run.bugPain} HP a turn.</p>{/if}
+          <FoePanel foe={scene.foe} enemies={scene.enemies} over={run.ending !== null} />
+          {#if run.bugPain > 0}<p class="pain">Bug in your commit: -{run.bugPain} HP a turn.</p>{/if}
         </div>
       {/if}
     </div>
@@ -129,7 +136,7 @@
       <Camp camp={run.camp} onfill={(command) => bar?.fill(command)} />
     {:else if run.phase === 'fight' || run.puzzle}
       {#if run.puzzle && run.scene.kind === 'puzzle'}<Puzzle puzzle={run.puzzle} now={run.scene.graph} goal={run.scene.goal} />{/if}
-      <Trays {run} onpick={pick} onside={(file, side) => bar?.fill(`git checkout --${side} ${file.path}`)} />
+      <Trays {run} onpick={pick} onside={keep} onpop={() => bar?.fill('git stash pop')} />
     {/if}
   </main>
 
@@ -227,6 +234,17 @@
     overflow: hidden auto;
     background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='64' shape-rendering='crispEdges'%3E%3Cpath fill='%231d2027' d='M0 0h96v4H0zM0 32h96v4H0zM24 4h4v28h-4zM72 36h4v28h-4z'/%3E%3C/svg%3E");
   }
+  @media (min-width: 720px) {
+    main.solving {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      align-content: center;
+      align-items: center;
+    }
+    main.solving > :global(.trays) {
+      grid-column: 1 / -1;
+    }
+  }
   .stage.fight {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 300px;
@@ -321,6 +339,9 @@
     }
     .stage {
       margin-block: 0;
+    }
+    .settling .stage > :global(.field) {
+      display: none;
     }
     .unpushed,
     .act,

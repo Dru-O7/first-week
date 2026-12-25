@@ -61,6 +61,9 @@ export function conflictMarker(ours: FileVersion, theirs: FileVersion): FileVers
 
 export const isConflictMarker = (file: FileVersion): boolean => file.id.startsWith('conflict(');
 
+/** Git compares text, so the same line on both sides is no conflict, even when it was typed twice. */
+const agree = (a: FileVersion | undefined, b: FileVersion | undefined): boolean => same(a, b) || (a !== undefined && a.line === b?.line);
+
 /** A three-way merge of whole files. Every file has one line, so this finds the conflicts Git would. */
 export function mergeTrees(base: Tree, ours: Tree, theirs: Tree): TreeMerge {
   const tree = new Map<Path, FileVersion>();
@@ -68,7 +71,7 @@ export function mergeTrees(base: Tree, ours: Tree, theirs: Tree): TreeMerge {
   for (const path of allPaths(base, ours, theirs)) {
     const [from, mine, other] = [base.get(path), ours.get(path), theirs.get(path)];
     let result = same(from, mine) ? other : mine;
-    if (!same(mine, other) && !same(from, mine) && !same(from, other)) {
+    if (!agree(mine, other) && !same(from, mine) && !same(from, other)) {
       conflicts.set(path, { ours: mine ?? null, theirs: other ?? null });
       result = mine && other ? conflictMarker(mine, other) : (mine ?? other);
     }

@@ -16,6 +16,9 @@ export function commandEvent(line: string, result: ExecResult, changed: boolean,
   return { type: 'command', line, ok: result.ok, changed, cost, output: result.output, problem: result.problem };
 }
 
+/** Git sometimes writes to its reflog while refusing a command. That's nothing a player could want to undo. */
+export const didChange = (before: Repo, after: Repo): boolean => before !== after && (Object.keys(after) as (keyof Repo)[]).some((key) => key !== 'reflog' && before[key] !== after[key]);
+
 /** What the dungeon won't let a map command do, whatever the room. */
 function mapRefusal(core: RunCore, after: Repo): Refusal | null {
   if (!keepsPaths(core.map, after)) return 'path-fixed';
@@ -68,7 +71,7 @@ export function walkMap(content: Content, core: RunCore, words: readonly string[
   const result = executeWords(core.map, words);
   const why = mapRefusal(core, result.repo);
   if (why) return refused(core, line, why);
-  const event = commandEvent(line, result, result.repo !== core.map, 0);
+  const event = commandEvent(line, result, didChange(core.map, result.repo), 0);
   const next = { ...core, map: result.repo };
   if (core.phase.kind === 'fork') return atFork(content, next, event, result.ok);
   if (core.phase.kind === 'reward') return atReward(content, core, next, line, event, result.ok);
@@ -107,7 +110,7 @@ export function solve(content: Content, core: RunCore, words: readonly string[],
   const { puzzle } = core.phase;
   const result = executeWords(puzzle.repo, words);
   const next = { ...puzzle, repo: result.repo, hidden: puzzle.hidden.filter((id) => !result.shown.includes(id)) };
-  const event = commandEvent(line, result, result.repo !== puzzle.repo, 0);
+  const event = commandEvent(line, result, didChange(puzzle.repo, result.repo), 0);
   const after: RunCore = { ...core, phase: { kind: 'puzzle', puzzle: next } };
   if (!isSolved(content, next)) return step(after, [event], result.ok);
   const done = finishPuzzle(content, after, puzzle.id);

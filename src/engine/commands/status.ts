@@ -34,6 +34,7 @@ function remoteLines(repo: Repo): readonly string[] {
 
 function progressLines(state: InProgress | null): readonly string[] {
   if (!state) return [];
+  if (state.kind === 'stash') return ['  (use "git add <file>..." to mark resolution)'];
   if (state.kind === 'merge') {
     return state.conflicts.size > 0
       ? ['You have unmerged paths.', '  (fix conflicts and run "git commit")', '  (use "git merge --abort" to abort the merge)']

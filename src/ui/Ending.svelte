@@ -3,14 +3,14 @@
   import Rich from './Rich.svelte';
   import Sprite from './Sprite.svelte';
   import { isSprite } from './sprites';
-  const TITLES: Readonly<Record<Ending['kind'], string>> = { won: 'Act 1 cleared', lost: 'You fell', practised: "You're ready" };
   let { ending, onagain }: { ending: Ending; onagain: () => void } = $props();
+  const title = $derived({ won: `Act ${ending.act} cleared`, lost: 'You fell', practised: "You're ready" }[ending.kind]);
 </script>
 
 <section>
   <div class="head">
     {#if ending.enemy && isSprite(ending.enemy)}<span class={ending.enemy}><Sprite name={ending.enemy} size={3} /></span>{/if}
-    <h1>{TITLES[ending.kind]}</h1>
+    <h1>{title}</h1>
   </div>
   <div class="why">
     {#each ending.why as line (line)}<p><Rich text={line} /></p>{/each}

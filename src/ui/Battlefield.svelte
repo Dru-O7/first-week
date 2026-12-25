@@ -9,11 +9,34 @@
 
   let width = $state(720);
   const narrow = $derived(width < 560);
-  const zoom = $derived(narrow ? 2 : width < 760 ? 3 : 4);
+  // Enemies that don't share the player's branch line up on the right, each tied to the tip of its branch.
+  const crowd = $derived(scene.kind === 'fight' && (scene.enemies.length > 1 || scene.enemies.some((enemy) => enemy.locked)));
+  const group = $derived(scene.kind === 'fight' && scene.enemies.length > 1);
+  const zoom = $derived(narrow ? 2 : width < 760 || crowd ? 3 : 4);
   const stepX = $derived(narrow ? 56 : 28 * zoom);
-  const laneY = $derived(16 * zoom + 56);
-  const ground = $derived(16 * zoom + (narrow ? 36 : 44)); // where main runs, leaving room for the hero above it
-  const right = $derived(scene.kind === 'path' && scene.doors.length > 0 ? (narrow ? 250 : 330) : scene.kind === 'fight' ? (narrow ? 74 : 40 * zoom) : 60);
+  const head = $derived(scene.graph.nodes.find((node) => node.isHead));
+  const doors = $derived(scene.kind === 'path' ? scene.doors : []);
+
+  function refLabel(node: GraphNode): string {
+    const here = scene.graph.branch;
+    const labelled = [...doors.map((door) => door.branch), ...(crowd && scene.kind === 'fight' ? scene.enemies.map(({ branch }) => branch) : [])];
+    const others = node.refs.filter((name) => name !== here && !labelled.includes(name));
+    const mine = node.isHead ? (here === null ? ['HEAD'] : [`HEAD -> ${here}`]) : [];
+    return [...mine, ...others].join(', ');
+  }
+  const reach = $derived(14 * zoom + 6); // from a branch's last commit to its enemy
+  // Wide screens keep the crowd clear of HEAD's label. Narrow ones let the label run below it.
+  const crowdGap = $derived(narrow ? reach + 8 : Math.max(reach + 24, head ? labelEnd(head) + 16 : 0));
+  /** The first commit's label starts at its left edge, and so does HEAD's where commits stand close together. */
+  function atStart(node: GraphNode): boolean {
+    return node.column === 0 || (scene.kind === 'puzzle' && node.isHead);
+  }
+  function labelEnd(node: GraphNode): number {
+    return refLabel(node).length * (atStart(node) ? 8.4 : 4.2) - (atStart(node) ? 18 : 0);
+  }
+
+  const ground = $derived(16 * zoom + (narrow ? (group ? 52 : 36) : 44)); // where main runs, leaving room for the hero above it
+  const right = $derived(scene.kind === 'path' && scene.doors.length > 0 ? (narrow ? 250 : 330) : scene.kind === 'fight' ? (crowd ? crowdGap + 16 * zoom + 66 : narrow ? 74 : 40 * zoom) : 60);
 
   // Only the newest commits fit. The rest are off to the left, behind a dashed line.
   const columns = $derived(Math.max(2, Math.floor((width - 34 - right) / stepX) + 1));
@@ -21,34 +44,52 @@
   const shownColumns = $derived(scene.graph.nodes.length - hidden);
   const left = $derived(Math.max(34, Math.round((width - (shownColumns - 1) * stepX - right) / 2)));
   const xOf = (node: GraphNode): number => left + (node.column - hidden) * stepX;
-  const yOf = (node: GraphNode): number => ground + node.lane * laneY;
   const nodes = $derived(scene.graph.nodes.filter((node) => node.column >= hidden));
   const byId = $derived(new Map(scene.graph.nodes.map((node) => [node.id, node])));
-  const head = $derived(scene.graph.nodes.find((node) => node.isHead));
   const lanes = $derived(Math.max(1, ...nodes.map((node) => node.lane + 1)));
-  const doors = $derived(scene.kind === 'path' ? scene.doors : []);
-  const height = $derived(Math.max(ground + (lanes - 1) * laneY + 50, doors.length * 80 + 12));
+  const heroLane = $derived(head?.lane ?? 0);
+  /** Lanes sit close together, except that the one with the hero needs room above it. */
+  const laneY = (lane: number): number => ground + lane * 62 + (heroLane > 0 && lane >= heroLane ? 16 * zoom - 6 : 0);
+  const yOf = (node: GraphNode): number => laneY(node.lane);
+  const row = $derived(16 * zoom + (narrow ? 4 : 12)); // from one enemy to the next, when several line up
+  const crowdTop = $derived(scene.kind === 'fight' ? Math.max(4, narrow ? 0 : ground - (row * scene.enemies.length) / 2) : 0);
+  const crowdHeight = $derived(group && scene.kind === 'fight' ? crowdTop + row * scene.enemies.length : 0);
+  const height = $derived(Math.max(laneY(lanes - 1) + (group ? 60 : 50), doors.length * 80 + 12, crowdHeight));
 
   const tip = $derived(nodes.reduce<GraphNode | undefined>((best, node) => (node.refs.includes('main') ? node : best), undefined) ?? head);
   const doorX = $derived((tip ? xOf(tip) : left) + (narrow ? 60 : 130));
   const doorsTop = $derived(Math.max(4, ground - doors.length * 40 + 6));
   const doorY = (i: number): number => doorsTop + i * 80;
 
-  const reach = $derived(14 * zoom + 6); // from a branch's last commit to its enemy
   const spots = $derived(
     scene.kind === 'fight'
-      ? scene.enemies.map((enemy) => {
+      ? scene.enemies.map((enemy, i) => {
           const at = nodes.find((node) => node.refs.includes(enemy.branch));
-          return { enemy, x: (at ? xOf(at) : left) + reach, y: (at ? yOf(at) : ground) - 16 * zoom + 8 };
+          const [tipX, tipY] = [at ? xOf(at) : left - 34, at ? yOf(at) : ground];
+          const now = events.flatMap((event) => ('enemy' in event && event.enemy === i ? [event] : []));
+          const total = (type: 'hit' | 'healed'): number => now.reduce((sum, event) => sum + (event.type === 'hit' && type === 'hit' ? event.damage : event.type === 'healed' && type === 'healed' ? event.amount : 0), 0);
+          const did = (type: string): boolean => now.some((event) => event.type === type);
+          const x = crowd ? left + (shownColumns - 1) * stepX + crowdGap : tipX + reach;
+          const y = group ? crowdTop + i * row : tipY - 16 * zoom + 8;
+          return {
+            enemy, x, y,
+            path: crowd ? crowdPath(at, tipX, tipY, x, y + 8 * zoom) : `M${tipX} ${tipY}H${x + 16 * zoom}`,
+            damage: total('hit'), healed: total('healed') + (did('regrown') ? enemy.maxHp : 0),
+            strikes: did('strike'), falls: did('beaten') || did('regrown'), gone: enemy.beaten && !did('beaten'),
+          };
         })
       : [],
   );
 
+  /** From a branch's last commit to its enemy. When newer commits are in the way, it runs below them. */
+  function crowdPath(at: GraphNode | undefined, x: number, y: number, toX: number, toY: number): string {
+    const blocked = nodes.some((node) => node.lane === (at?.lane ?? 0) && node.column > (at?.column ?? -1));
+    const turn = toX - (narrow ? 26 : 44);
+    return blocked ? `M${x} ${y}L${x + stepX / 2} ${y + 52}H${turn}L${toX - 6} ${toY}` : `M${x} ${y}H${turn}L${toX - 6} ${toY}`;
+  }
+
   const landed = $derived(events.flatMap((event) => (event.type === 'landed' ? event.commits : [])));
-  const shout = $derived(landed.at(-1)?.message.split('\n')[0] ?? null);
-  const damage = $derived(events.reduce((sum, event) => sum + (event.type === 'hit' ? event.damage : 0), 0));
-  const healed = $derived(events.reduce((sum, event) => sum + (event.type === 'healed' ? event.amount : 0), 0));
-  const struck = $derived(events.some((event) => event.type === 'strike'));
+  const shout = $derived(landed.findLast((commit) => !commit.byEnemy)?.message.split('\n')[0] ?? null);
 
   /** A circle made of steps, so the lamp light has the same pixels as everything else. */
   function disc(radius: number, pixel: number): string {
@@ -74,12 +115,6 @@
     }),
   );
 
-  const refLabel = (node: GraphNode): string => {
-    const here = scene.graph.branch;
-    const others = node.refs.filter((name) => name !== here && !doors.some((door) => door.branch === name));
-    const mine = node.isHead ? (here === null ? ['HEAD'] : [`HEAD -> ${here}`]) : [];
-    return [...mine, ...others].join(', ');
-  };
   /** Dead ends where a path left and nobody took it. They leave above the line, away from the labels. */
   const stubs = $derived(
     nodes.flatMap((node) => Array.from({ length: node.stubs }, (_, i) => ({ key: `${node.id}-${i}`, path: `M${xOf(node) + 8} ${yOf(node)}l${10 + i * 8} -${14 + i * 10}h14` }))),
@@ -104,15 +139,13 @@
     {#each doors as door, i (door.branch)}
       <path class="link door-link" d="M{tip ? xOf(tip) : left} {tip ? yOf(tip) : ground}H{doorX - (narrow ? 12 : 40)}L{doorX - (narrow ? 4 : 12)} {doorY(i) + 36}H{doorX}" />
     {/each}
-    {#each spots as { enemy, x, y } (enemy.id)}
-      <path class="link door-link" d="M{x - reach} {y + 16 * zoom - 8}H{x + 16 * zoom}" />
-    {/each}
+    {#each spots as { enemy, path, gone } (enemy.branch)}{#if !gone}<path class="link door-link" d={path} />{/if}{/each}
     {#each nodes as node (node.id)}
       <g class="moves" style:transform="translate({xOf(node)}px,{yOf(node)}px)" out:fade={{ duration: time(200) }}>
         <g class={{ drop: landed.some((commit) => commit.id === node.id) }}>
           <rect class={['commit', { enemy: node.byEnemy, head: node.isHead }]} x="-8" y="-8" width="16" height="16" />
           <text class="id" y="26" text-anchor="middle">{node.short}</text>
-          {#if refLabel(node)}<text class={['ref', { here: node.isHead }]} x={node.column === hidden ? -18 : 0} y="43" text-anchor={node.column === hidden ? 'start' : 'middle'}>{refLabel(node)}</text>{/if}
+          {#if refLabel(node)}<text class={['ref', { here: node.isHead }]} x={node.column === hidden || atStart(node) ? (node.isHead && node.column > hidden ? -8 : -18) : 0} y="43" text-anchor={node.column === hidden || atStart(node) ? 'start' : 'middle'}>{refLabel(node)}</text>{/if}
         </g>
       </g>
     {/each}
@@ -126,15 +159,16 @@
     {/if}
   </svg>
 
-  {#each spots as { enemy, x, y } (enemy.id)}
+  {#each spots as { enemy, x, y, damage, healed, strikes, falls, gone } (enemy.branch)}
     <div class="spot" style:transform="translate({x}px,{y}px)">
       {#key beat}
-        <div class={[enemy.id, { shaken: damage > 0, lunges: struck, fallen: enemy.beaten }]}>
+        <div class={[enemy.id, { shaken: damage > 0, lunges: strikes, fallen: falls && enemy.beaten, gone }]}>
           <Sprite name={isSprite(enemy.id) ? enemy.id : 'mask'} size={zoom} />
         </div>
         {#if damage > 0}<span class="number hit" aria-hidden="true">-{damage}</span>{/if}
         {#if healed > 0}<span class="number heal" aria-hidden="true">+{healed}</span>{/if}
       {/key}
+      {#if crowd}<span class="tag">{#if enemy.locked}<Sprite name="lock" />{/if}{enemy.branch}</span>{/if}
     </div>
   {/each}
 
@@ -194,6 +228,9 @@
   text {
     font: 14px var(--mono);
     fill: var(--dust);
+    paint-order: stroke;
+    stroke: var(--night);
+    stroke-width: 4px;
   }
   .ref {
     fill: var(--bone);
@@ -224,6 +261,19 @@
   }
   .fallen {
     animation: fall 400ms 500ms ease-in both;
+  }
+  .gone {
+    opacity: 0.2;
+  }
+  .tag {
+    position: absolute;
+    top: 50%;
+    left: calc(100% + 8px);
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    transform: translateY(-50%);
+    white-space: nowrap;
   }
   .number {
     position: absolute;

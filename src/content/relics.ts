@@ -42,6 +42,22 @@ const list: readonly RelicDef[] = [
     powers: { foresight: true },
   },
   {
+    id: 'rerere',
+    name: 'rerere',
+    effect: 'A merge conflict you\'ve solved once this run solves itself the next time.',
+    real: 'With `rerere.enabled`, Git records how you solve a conflict and reuses it.',
+    stars: 0,
+    powers: { rerere: true },
+  },
+  {
+    id: 'autostash',
+    name: 'autostash',
+    effect: '`git merge` stashes your changes first and restores them after.',
+    real: 'With `merge.autostash`, Git stashes unfinished work before a merge, then brings it back.',
+    stars: 3,
+    powers: { autostash: true },
+  },
+  {
     id: 'signed',
     name: 'Signed commits',
     effect: 'A commit with exactly one file ignores armour.',

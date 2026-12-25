@@ -50,7 +50,7 @@ const EXPLAIN: { readonly [K in GitProblem['kind']]: Explain<K> } = {
   },
   'unused-command': () => help("You won't need it to win here."),
   'unsupported-option': () => help('Try the command without that option.'),
-  usage: ({ command }) => help(command === 'add' ? 'Say what to add. A dot means everything.' : 'Something is missing from that command.', command === 'add' ? 'git add .' : null),
+  usage: ({ command }) => command === 'add' ? help('Say what to add. A dot means everything.', 'git add .') : help(command === 'stash' ? 'Here the stash knows `push`, `pop`, `drop` and `list`.' : 'Something is missing from that command.'),
   'ignored-path': ({ path }) => help(`${code(path)} is on the ignore list, so Git leaves it alone.`),
   pathspec: ({ spec, command }, c) => unknownPath(spec, command, c),
   'bad-revision': ({ name }, c) => unknownRevision(name, c),
@@ -61,13 +61,17 @@ const EXPLAIN: { readonly [K in GitProblem['kind']]: Explain<K> } = {
   'would-overwrite': ({ paths, untracked, by }) => {
     const file = code(paths[0] ?? 'a file');
     if (untracked) return help(`${file} isn't tracked, and this would overwrite it. Commit it or remove it first.`);
-    return help(by === 'checkout' ? `${file} is different on that branch. Commit it first, then switch.` : `${file} has changes this would overwrite. Commit them first.`);
+    if (by === 'checkout') return help(`${file} is different on that branch. Commit it or stash it, then switch.`, 'git stash');
+    if (by === 'stash') return help(`You've changed ${file} again since you stashed it. Commit the new change, then pop.`);
+    return help(`You have uncommitted changes in ${file}. Commit them or stash them first.`, 'git stash');
   },
   conflict: ({ paths }) => help(`Both sides changed ${code(paths[0] ?? 'a file')}. Pick the line you want to keep.`),
+  'solved-before': () => help('You solved this conflict before, so Git did it for you. Commit to finish.', 'git commit --no-edit'),
+  'no-stash': () => help('The stash is empty. `git stash` puts uncommitted changes there.'),
   unmerged: ({ paths }) => help(`${code(paths[0] ?? 'A file')} still has two versions. Pick one, stage it, then commit.`),
   'in-progress': ({ operation }) => help(`A ${operation} is only half done. Finish it with a commit, or go back.`, `git ${operation} --abort`),
   'nothing-in-progress': ({ operation }) => help(`There's no ${operation} going on, so there's nothing to finish or abort.`),
-  'index-not-clean': () => help('You have staged changes. Commit them first, then try again.', 'git commit -m "save my work"'),
+  'index-not-clean': () => help('You have staged changes. Commit them or stash them, then try again.', 'git stash'),
   'clean-needs-force': () => help('Deleted files are gone for good, so Git wants `-f` to be sure.', 'git clean -f'),
   'branch-exists': ({ name }) => help(`There's already a branch called ${code(name)}. You can switch to it.`, `git switch ${name}`),
   'bad-branch-name': () => help("Branch names can't have spaces or special characters. Try dashes."),

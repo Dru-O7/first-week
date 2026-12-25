@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Scene } from '../app/index';
+  import { plain, tellEnemy, tellMove } from './words';
   let { scene, ondoor }: { scene: Scene; ondoor: (branch: string) => void } = $props();
   const newest = $derived([...scene.graph.nodes].reverse());
   const branches = $derived([...new Set(scene.graph.nodes.flatMap((node) => node.refs))]);
@@ -9,9 +10,9 @@
   <h2>Battlefield</h2>
   {#if scene.kind === 'fight'}
     <ul>
-      {#each scene.enemies as enemy (enemy.id)}
-        <li>{enemy.name} stands on {enemy.branch}. HP {enemy.hp} of {enemy.maxHp}. Next: {enemy.move.label}. {enemy.move.effect}{enemy.then ? ` Then: ${enemy.then.label}.` : ''}</li>
-      {/each}
+      {#each scene.enemies as enemy (enemy.branch)}<li>{tellEnemy(enemy)}</li>{/each}
+      {#each scene.foe.moves as move, i (i)}<li>{tellMove(move)}</li>{/each}
+      {#if scene.foe.rule}<li>{plain(scene.foe.rule)}</li>{/if}
     </ul>
   {:else if scene.kind === 'path' && scene.doors.length > 0}
     <ul>

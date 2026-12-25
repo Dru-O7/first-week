@@ -28,9 +28,12 @@
     if (run?.offers.length) return [...run.offers.map(({ path }) => same(`git add ${path}`)), same('skip')];
     if (run?.camp) return run.camp.pushed ? [same('rest'), { label: 'edit', text: 'edit ' }, { label: 'git rm', text: 'git rm ' }] : [same('git push')];
     if (run?.scene.kind === 'path') return run.scene.doors.map((door) => same(`git switch ${door.branch}`));
+    if (run && run.paused !== null && run.paused !== 'stash') return [{ label: 'git add', text: 'git add ' }, same('git commit --no-edit'), same(`git ${run.paused} --abort`), same('git status')];
+    const branching = run !== null && run.act > 1 ? [{ label: 'git switch', text: 'git switch ' }, { label: 'git merge', text: 'git merge ' }, same('git stash')] : [];
     return [
       { label: 'git add', text: 'git add ' },
       { label: 'git commit', text: `git commit -m "${suggestMessage(view.log.length)}"` },
+      ...branching,
       { label: 'git diff', text: 'git diff' },
       { label: 'git status', text: 'git status' },
     ];
@@ -45,6 +48,9 @@
     { label: 'git switch', text: 'git switch ' },
     { label: 'git merge', text: 'git merge ' },
     { label: 'git reset', text: 'git reset ' },
+    { label: 'git stash', text: 'git stash' },
+    { label: 'git stash pop', text: 'git stash pop' },
+    { label: 'git commit --amend', text: 'git commit --amend --no-edit' },
   ];
 
   /** With a mouse or keyboard the cursor goes back to the box. On touch that would open the keyboard. */

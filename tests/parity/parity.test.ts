@@ -41,7 +41,7 @@ test(`${RUNS} random scripts do the same in the engine and in real Git (seed ${S
   const table = [...coverage.ok].map(([name, n]) => `${name}: ${n} ok, ${coverage.refused.get(name) ?? 0} refused`);
   if (process.env['PARITY_COVERAGE']) writeFileSync(process.env['PARITY_COVERAGE'], table.sort().join('\n'));
   // The scripts only prove something if commands succeed often, conflicts included.
-  for (const name of ['add', 'commit', 'restore', 'clean', 'switch', 'merge', 'revert', 'reset', 'checkout', 'merge conflict', 'revert conflict', 'abort']) {
+  for (const name of ['add', 'commit', 'restore', 'clean', 'switch', 'merge', 'revert', 'reset', 'checkout', 'merge conflict', 'revert conflict', 'abort', 'stash', 'stash pop', 'autostash', 'solved by rerere']) {
     expect(coverage.ok.get(name) ?? 0, `successful ${name}`).toBeGreaterThan(5);
   }
 });

@@ -7,31 +7,64 @@ export interface DuckRule {
   readonly say: string | ((s: Situation) => string);
   readonly command: (s: Situation) => string;
   readonly urgent?: boolean; // in Guided, said out loud even when the command is familiar
+  readonly mayPause?: boolean; // a merge that stops at a conflict is what the rule expects
 }
 
+const numbers = (line: string): number => (line.match(/\d+/g) ?? []).reduce((sum, number) => sum + Number(number), 0);
 const isBug = (file: FileFact): boolean => file.hurt > 0;
 const isLoose = (file: FileFact): boolean => file.state === 'unstaged' || file.state === 'untracked';
 const staged = (s: Situation): readonly FileFact[] => s.files.filter((file) => file.state === 'staged');
 const usable = (s: Situation): readonly FileFact[] => s.files.filter((file) => isLoose(file) && !isBug(file) && !file.hidden && !file.deleted);
 const first = (files: readonly FileFact[], test: (file: FileFact) => boolean): string => files.find(test)?.path ?? '.';
 const folders = (files: readonly FileFact[]): readonly string[] => [...new Set(files.map((file) => file.folder))];
+const alive = (s: Situation): readonly EnemyFact[] => s.enemies.filter((enemy) => !enemy.beaten);
 const foe = (s: Situation): EnemyFact | undefined => s.enemies.find((enemy) => !enemy.beaten);
-const target = (s: Situation): string => foe(s)?.branch ?? 'main';
-const runsNext = (s: Situation, command: string): boolean => {
-  const next = foe(s)?.next;
-  return next?.kind === 'git' && next.command === command;
-};
+const runsNext = (s: Situation, command: string): boolean => alive(s).some(({ next }) => next.kind === 'git' && next.command === command);
 
-/** What one commit of these files is worth right now: damage dealt, plus HP saved from a coming strike. */
+/** Where new commits belong: on a branch an enemy stands on, or at the start when those can't take or keep them. */
+function workplace(s: Situation): string {
+  const open = alive(s).filter((enemy) => !enemy.locked && !enemy.regrows);
+  return (open.find(({ branch }) => branch === s.branch) ?? open[0])?.branch ?? s.home;
+}
+const target = (s: Situation): string => foe(s)?.branch ?? 'main';
+
+/** An enemy that falls once finished commits are merged into its branch. Heads that regrow have to fall together. */
+function delivery(s: Situation): EnemyFact | undefined {
+  if (s.phase !== 'fight' || s.paused !== null || s.focus === 0) return undefined;
+  const ripe = alive(s).filter((enemy) => (enemy.waiting?.damage ?? 0) >= enemy.hp);
+  if (ripe.some(({ regrows }) => regrows) && (ripe.length < alive(s).length || s.focus < ripe.length)) return undefined;
+  return ripe.find(({ branch }) => branch === s.branch) ?? ripe[0];
+}
+
+const conflicts = (s: Situation): readonly FileFact[] => s.files.filter((file) => file.sides !== null);
+const untracked = (s: Situation): readonly FileFact[] => s.files.filter((file) => file.state === 'untracked' && !isBug(file));
+const unfinished = (s: Situation): boolean => s.files.some((file) => file.state === 'staged' || file.state === 'unstaged');
+
+const valueOf = (line: string | null): number => (line === null ? -1 : numbers(line) * (line.includes('hurt') ? -1 : 1));
+
+interface Side {
+  readonly flag: '--ours' | '--theirs';
+  readonly name: string;
+  readonly line: string | null;
+}
+
+/** The side of a conflict worth keeping. */
+function betterSide({ sides }: FileFact): Side {
+  const ours: Side = { flag: '--ours', name: sides?.here ?? 'HEAD', line: sides?.ours ?? null };
+  const theirs: Side = { flag: '--theirs', name: sides?.there ?? 'the other side', line: sides?.theirs ?? null };
+  return valueOf(theirs.line) > valueOf(ours.line) ? theirs : ours;
+}
+
+/** What one commit of these files is worth right now: damage dealt, plus HP saved from the coming strikes. */
 function worth(s: Situation, files: readonly FileFact[]): number {
   const enemy = foe(s);
   if (!enemy || files.length === 0) return 0;
+  const left = Math.max(0, ...alive(s).map((e) => (e.branch === s.branch ? e.hp : e.hp - (e.waiting?.damage ?? 0))));
   const bonus = files.length > 1 && folders(files).length === 1 ? 1.5 : 1;
   const sum = (name: 'burn' | 'block' | 'chill'): number => Math.ceil(files.reduce((all, file) => all + file[name], 0) * bonus);
-  const damage = Math.min(enemy.hp, Math.max(0, sum('burn') - enemy.armour));
-  const loss = enemy.next.kind === 'strike' ? enemy.next.loss : 0;
-  const finishes = damage === enemy.hp ? 100 : 0;
-  return finishes + damage + Math.min(loss, sum('block') + sum('chill')) * 1.2;
+  const damage = Math.min(left, Math.max(0, sum('burn') - enemy.armour));
+  const finishes = left > 0 && damage === left ? 100 : 0;
+  return finishes + damage + Math.min(s.incoming, sum('block') + sum('chill')) * 1.2;
 }
 
 interface Choice {
@@ -46,6 +79,8 @@ function best(s: Situation, files: readonly FileFact[]): Choice {
 }
 
 const guards = (s: Situation, folder: string): boolean => s.files.some((file) => file.folder === folder && file.burn === 0);
+/** From Act 2 on, the answer to a hard reset is the stash. Before that it's a commit. */
+const stashes = (s: Situation): boolean => s.act > 0 && runsNext(s, 'git reset --hard');
 const crowded = (s: Situation): boolean => s.files.length > 5;
 const folderPath = (folder: string): string => (folder === '.' ? '.' : `${folder}/`);
 
@@ -75,7 +110,6 @@ const PATHS: Readonly<Record<Room['kind'], string>> = {
   boss: 'The boss is ahead. There is no other path left.',
 };
 
-const numbers = (line: string): number => (line.match(/\d+/g) ?? []).reduce((sum, number) => sum + Number(number), 0);
 const strongest = <T extends { readonly line: string }>(files: readonly T[]): T | undefined =>
   files.reduce<T | undefined>((top, file) => (top === undefined || numbers(file.line) > numbers(top.line) ? file : top), undefined);
 const bestOffer = (s: Situation): Offer | undefined => s.offers.find(({ relic }) => relic !== null) ?? strongest(s.offers);
@@ -86,6 +120,7 @@ export const DUCK_RULES: readonly DuckRule[] = [
   {
     id: 'puzzle',
     urgent: true,
+    mayPause: true,
     when: (s) => (s.puzzle?.hint ?? null) !== null,
     say: (s) => s.puzzle?.hint?.say ?? '',
     command: (s) => s.puzzle?.hint?.command ?? 'undo',
@@ -141,18 +176,100 @@ export const DUCK_RULES: readonly DuckRule[] = [
     command: (s) => `git switch ${bestPath(s)?.branch ?? 'main'}`,
   },
   {
+    id: 'conflict-gone',
+    urgent: true,
+    when: (s) => conflicts(s).some((file) => betterSide(file).line === null),
+    say: 'One side deleted this file, and that\'s better than the bug. Delete it here too.',
+    command: (s) => `git rm ${first(conflicts(s), (file) => betterSide(file).line === null)}`,
+  },
+  {
+    id: 'conflict-stage',
+    urgent: true,
+    when: (s) => conflicts(s).some((file) => file.line === betterSide(file).line),
+    say: 'That\'s the line to keep. Stage it to tell Git you\'ve decided.',
+    command: (s) => `git add ${first(conflicts(s), (file) => file.line === betterSide(file).line)}`,
+  },
+  {
+    id: 'conflict-pick',
+    urgent: true,
+    when: (s) => conflicts(s).length > 0,
+    say: (s) => {
+      const [file] = conflicts(s);
+      return file ? `Both sides changed \`${file.path}\`. Keep the better line: \`${betterSide(file).line ?? ''}\`.` : '';
+    },
+    command: (s) => {
+      const [file] = conflicts(s);
+      return file ? `git checkout ${betterSide(file).flag} ${file.path}` : 'git status';
+    },
+  },
+  {
+    id: 'conflict-done',
+    urgent: true,
+    when: (s) => s.paused !== null && s.paused !== 'stash' && s.focus > 0,
+    say: 'Nothing is left to settle. A commit finishes it.',
+    command: () => 'git commit --no-edit',
+  },
+  {
     id: 'paused',
     urgent: true,
-    when: (s) => s.paused !== null,
+    when: (s) => s.paused !== null && s.paused !== 'stash' && s.focus > 0,
     say: (s) => `This ${s.paused ?? 'merge'} is paused halfway. \`--abort\` goes back to before it.`,
     command: (s) => `git ${s.paused ?? 'merge'} --abort`,
   },
   {
+    id: 'deliver',
+    urgent: true,
+    mayPause: true,
+    when: (s) => delivery(s)?.branch === s.branch,
+    say: (s) => `\`${delivery(s)?.waiting?.from ?? 'main'}\` holds enough damage to win here. Bring its commits over.`,
+    command: (s) => `git merge ${delivery(s)?.waiting?.from ?? 'main'}`,
+  },
+  {
+    id: 'deliver-walk',
+    urgent: true,
+    when: (s) => delivery(s) !== undefined && delivery(s)?.branch !== s.branch,
+    say: (s) => `Your commits can beat the enemy on \`${delivery(s)?.branch ?? ''}\`. Go there, then merge them in.`,
+    command: (s) => `git switch ${delivery(s)?.branch ?? 'main'}`,
+  },
+  {
+    id: 'deliver-stage',
+    when: (s) => (delivery(s) !== undefined || s.branch !== workplace(s)) && s.paused === null && untracked(s).length > 0,
+    say: 'Git isn\'t tracking this file, so the stash would leave it behind. Stage it first.',
+    command: (s) => `git add ${untracked(s)[0]?.path ?? '.'}`,
+  },
+  {
+    id: 'deliver-stash',
+    when: (s) => delivery(s) !== undefined && unfinished(s),
+    say: 'Unfinished work is in the way. `git stash` puts it aside for now.',
+    command: () => 'git stash',
+  },
+  {
     id: 'off-branch',
     urgent: true,
-    when: (s) => s.phase === 'fight' && s.branch !== target(s),
-    say: (s) => `The enemy stands on \`${target(s)}\`. Only commits on that branch hit it.`,
-    command: (s) => `git switch ${target(s)}`,
+    when: (s) => s.phase === 'fight' && s.paused === null && s.branch !== workplace(s),
+    say: (s) =>
+      workplace(s) === target(s)
+        ? `The enemy stands on \`${target(s)}\`. Only commits on that branch hit it.`
+        : `Prepare your commits on \`${workplace(s)}\`. They reach the enemy when you merge.`,
+    command: (s) => `git switch ${workplace(s)}`,
+  },
+  {
+    id: 'off-branch-stash',
+    when: (s) => s.phase === 'fight' && s.paused === null && s.branch !== workplace(s) && unfinished(s),
+    say: 'Git won\'t switch while these changes are in the way. Put them aside.',
+    command: () => 'git stash',
+  },
+  {
+    id: 'stash-pop',
+    when: (s) => s.phase === 'fight' && s.paused === null && s.stashes > 0 && !runsNext(s, 'git reset --hard'),
+    say: 'The coast is clear. Take your files back out of the stash.',
+    command: () => 'git stash pop',
+  },
+  {
+    id: 'stash-drop',
+    when: (s) => s.phase === 'fight' && s.paused === null && s.stashes > 0 && s.files.length === 0 && !runsNext(s, 'git reset --hard'),
+    say: 'Newer lines have replaced those stashed changes, so they\'re no use now. Let them go.',
+    command: () => 'git stash drop',
   },
   {
     id: 'staged-mask',
@@ -193,20 +310,27 @@ export const DUCK_RULES: readonly DuckRule[] = [
     id: 'committed-bug',
     urgent: true,
     when: (s) => s.focus > 0 && s.bugs.length > 0 && staged(s).length === 0,
-    say: 'You committed a bug. `git revert` makes a new commit that undoes it.',
+    say: 'A bug is in your current commit. `git revert` makes a commit that undoes it.',
     command: (s) => `git revert ${s.bugs[0]?.isHead ? 'HEAD' : (s.bugs[0]?.commit ?? 'HEAD')}`,
+  },
+  {
+    id: 'stash-away',
+    urgent: true,
+    when: (s) => stashes(s) && unfinished(s) && (s.focus === 0 || best(s, [...staged(s), ...usable(s)]).worth === 0),
+    say: '`git reset --hard` can\'t reach the stash. Hide your files there for a turn.',
+    command: () => 'git stash',
   },
   {
     id: 'last-call',
     urgent: true,
-    when: (s) => s.focus === 1 && runsNext(s, 'git reset --hard') && usable(s).length > 0,
+    when: (s) => !stashes(s) && s.focus === 1 && runsNext(s, 'git reset --hard') && usable(s).length > 0,
     say: '`git reset --hard` will wipe staged files too. Only commits survive, so commit everything.',
     command: () => 'git add .',
   },
   {
     id: 'last-commit',
     urgent: true,
-    when: (s) => s.focus > 0 && runsNext(s, 'git reset --hard') && staged(s).length > 0 && (s.focus === 1 || folders(staged(s)).length === 1),
+    when: (s) => !stashes(s) && s.focus > 0 && runsNext(s, 'git reset --hard') && staged(s).length > 0 && (s.focus === 1 || folders(staged(s)).length === 1),
     say: 'Commit before that `git reset --hard`. Staged files won\'t survive it.',
     command: commitLine,
   },
@@ -299,7 +423,21 @@ function foresee(name: string, next: Intent): string {
       return `The ${name} will drop a bug into your working tree.`;
     case 'disguise':
       return `The ${name} will swap one of your next cards for a bug.`;
+    case 'sabotage':
+      return `The ${name} will commit a bug to the branch you're on.`;
+    case 'crack':
+      return `The ${name} will commit a cracked copy of your latest work.`;
   }
+}
+
+function foreseeAll(s: Situation): string {
+  const [enemy, ...others] = alive(s);
+  if (!enemy) return 'Nothing is coming.';
+  if (others.length > 0 && alive(s).every(({ next }) => next.kind === 'strike')) {
+    return s.incoming === 0 ? `All ${others.length + 1} strike next, but your block will take it.` : `All ${others.length + 1} strike next. You will lose ${s.incoming} HP.`;
+  }
+  if (enemy.always?.kind === 'crack') return `The ${enemy.name} will take ${s.incoming} HP and commit a cracked copy on \`${enemy.branch}\`.`;
+  return foresee(enemy.name, enemy.next);
 }
 
 /** The Duck's first step: what's about to happen. */
@@ -313,9 +451,7 @@ export function whatComes(s: Situation): string {
       return s.camp?.pushed ? 'You can do one thing here, then the path goes on.' : 'You carry stars that only exist here. Dying would lose them.';
     case 'puzzle':
       return 'Nothing can hurt you here. The list shows what has to be true.';
-    default: {
-      const enemy = foe(s);
-      return enemy ? foresee(enemy.name, enemy.next) : 'Nothing is coming.';
-    }
+    default:
+      return foreseeAll(s);
   }
 }

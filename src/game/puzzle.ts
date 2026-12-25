@@ -1,4 +1,4 @@
-import { createRepo, editFiles, execute, headCommit, headId, reachable } from '../engine/index';
+import { conflictsOf, createRepo, currentBranch, editFiles, execute, headCommit, headId, isAncestor, reachable } from '../engine/index';
 import type { FileVersion, Repo } from '../engine/index';
 import { pickOne } from './random';
 import type { Check, Content, Pick1, PuzzleDef, PuzzleHint, PuzzleId, PuzzlePlan, PuzzleState } from './types';
@@ -41,6 +41,30 @@ export function startPuzzle(content: Content, id: PuzzleId, roll: number): Puzzl
   return { id, roll, repo, hidden, start: [...repo.commits.keys()] };
 }
 
+type Across = Extract<Check, { kind: 'on' | 'tip' | 'joined' | 'conflict' | 'paused' | 'stashed' | 'commits' }>;
+
+/** Checks that look further than the current commit and the working tree. */
+function holdsAcross(repo: Repo, check: Across): boolean {
+  switch (check.kind) {
+    case 'on':
+      return currentBranch(repo) === check.branch;
+    case 'tip':
+      return repo.commits.get(repo.branches.get(check.branch) ?? '')?.tree.get(check.path)?.line === check.line;
+    case 'joined': {
+      const tip = repo.branches.get(check.branch);
+      return (tip !== undefined && isAncestor(repo, tip, headId(repo))) === check.is;
+    }
+    case 'conflict':
+      return conflictsOf(repo).has(check.path) === check.is;
+    case 'paused':
+      return (repo.inProgress !== null) === check.is;
+    case 'stashed':
+      return repo.stash.length === check.count;
+    case 'commits':
+      return reachable(repo, headId(repo)).length === check.count;
+  }
+}
+
 function holds(puzzle: PuzzleState, check: Check): boolean {
   const { repo } = puzzle;
   const head = headCommit(repo).tree;
@@ -59,6 +83,8 @@ function holds(puzzle: PuzzleState, check: Check): boolean {
     }
     case 'never':
       return reachable(repo, headId(repo)).every(({ tree }) => !tree.has(check.path));
+    default:
+      return holdsAcross(repo, check);
   }
 }
 

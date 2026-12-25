@@ -1,8 +1,8 @@
-import { commitById, createRepo, editFiles, executeWords, headCommit, headId, headTree, matchesIgnore, reachable, statusOf, tokenize } from '../engine/index';
-import type { CommitId, ExecResult, FileVersion, Path, Repo, VersionId } from '../engine/index';
-import { bugsIn, damageHistory, newBugs, oneTimeEffect } from './combat';
+import { allPaths, commitById, commitElsewhere, createRepo, currentBranch, editFiles, executeWords, headCommit, headId, headTree, matchesIgnore, mergeCommits, reachable, same, statusOf, tokenize } from '../engine/index';
+import type { Commit, CommitId, ExecResult, FileVersion, Path, Repo, RepoOptions, VersionId } from '../engine/index';
+import { bugsIn, changedFiles, damageHistory, newBugs, oneTimeEffect } from './combat';
 import type { Hit } from './combat';
-import { effect, shiftLine } from './lines';
+import { effect, readEffects, shiftLine } from './lines';
 import { ELITE_HP, strikeStrength } from './modes';
 import { pickSome } from './random';
 import type { Content, DeckFile, EnemyDef, EnemyState, FightRules, FightState, GameEvent, Mode, Move, Streams } from './types';
@@ -20,7 +20,16 @@ export function hitsOn(fight: FightState, repo: Repo, enemy: EnemyState): readon
 const sum = (hits: readonly Hit[]): number => hits.reduce((all, { damage }) => all + damage, 0);
 
 export function enemyHp(fight: FightState, repo: Repo, enemy: EnemyState): number {
-  return enemy.beaten ? 0 : Math.max(0, enemy.maxHp - sum(hitsOn(fight, repo, enemy)));
+  return enemy.beaten ? 0 : Math.max(0, enemy.maxHp + enemy.regrown - sum(hitsOn(fight, repo, enemy)));
+}
+
+/** The damage an enemy would take if this branch were merged into its own. */
+export function waitingDamage(fight: FightState, enemy: EnemyState, from: string): number {
+  const { repo, rules } = fight;
+  const [tip, other] = [repo.branches.get(enemy.branch), repo.branches.get(from)];
+  if (tip === undefined || other === undefined || enemy.beaten) return 0;
+  const hits = damageHistory(repo, enemy.branch, new Set(enemy.start), enemy.armour, rules.signed, [other]);
+  return sum(hits) - sum(hitsOn(fight, repo, enemy));
 }
 
 /** The move it has announced, or one further ahead. */
@@ -36,6 +45,14 @@ export function changedPaths(repo: Repo): readonly Path[] {
   return [...new Set([...staged.map((c) => c.path), ...unstaged.map((c) => c.path), ...untracked, ...unmerged])].sort();
 }
 
+/** Files whose changes sit in the stash. They're still unfinished work, so they don't change again. */
+function stashedPaths(repo: Repo): readonly Path[] {
+  return repo.stash.flatMap(({ base, index, workingTree }) => {
+    const before = commitById(repo, base).tree;
+    return allPaths(before, index, workingTree).filter((path) => !same(before.get(path), index.get(path)) || !same(before.get(path), workingTree.get(path)));
+  });
+}
+
 // ---- Starting a fight and a turn ----
 
 export interface FightSetup {
@@ -44,7 +61,7 @@ export interface FightSetup {
   readonly deck: readonly DeckFile[];
   readonly fresh: readonly Path[]; // not tracked yet
   readonly rules: FightRules;
-  readonly ignore: readonly string[];
+  readonly settings: RepoOptions;
 }
 
 export function startFight(content: Content, setup: FightSetup, streams: Streams): FightStep {
@@ -52,24 +69,32 @@ export function startFight(content: Content, setup: FightSetup, streams: Streams
   const deck = def.opening?.deck ?? setup.deck;
   const known = deck.filter(({ path }) => !setup.fresh.includes(path));
   const files = new Map(known.map(({ path, line }, i) => [path, { id: `v${i}`, line: def.opening?.start ?? line }] as const));
-  const repo = createRepo(files, `meet the ${def.name.toLowerCase()}`, false, setup.ignore);
-  const enemy: EnemyState = {
+  const home = def.start ?? 'main';
+  const paths = [...new Set([...def.stands, home])].filter((name) => name !== 'main').map((name) => `git branch ${name}`);
+  const first = createRepo(files, `meet the ${def.name.toLowerCase()}`, setup.settings);
+  const repo = [...paths, ...(home === 'main' ? [] : [`git switch ${home}`])].reduce((next, line) => runWords(next, line).repo, first);
+  const enemies = def.stands.map((branch, at): EnemyState => ({
     def: def.id,
-    branch: 'main',
+    branch,
     start: [headId(repo)],
     elite: setup.extra !== null,
     maxHp: setup.extra ? Math.round((def.hp * ELITE_HP) / 100) : def.hp,
     armour: def.armour,
-    moves: setup.extra ? [...def.moves, setup.extra] : def.moves,
+    moves: setup.extra && at === 0 ? [...def.moves, setup.extra] : def.moves, // one of a group is enough
+    always: def.always ?? null,
+    regrows: def.regrows ?? false,
+    regrown: 0,
     beaten: false,
     step: 0,
     chill: 0,
     chillSeen: [],
-  };
+  }));
   const fight: FightState = {
     rules: setup.rules,
     repo,
-    enemies: [enemy],
+    enemies,
+    home,
+    locked: def.locked ? def.stands : [],
     deck,
     turn: 1,
     focus: setup.rules.focus,
@@ -101,7 +126,8 @@ function writeFile(fight: FightState, path: Path, line: string): { readonly figh
 export function draw(fight: FightState, streams: Streams): FightStep {
   const changed = changedPaths(fight.repo);
   const room = Math.min(fight.rules.files, Math.max(0, fight.rules.space - changed.length));
-  const free = fight.deck.filter(({ path }) => !changed.includes(path));
+  const aside = stashedPaths(fight.repo);
+  const free = fight.deck.filter(({ path }) => !changed.includes(path) && !aside.includes(path));
   const [picked, afterPick] = pickSome(streams.draws, free, room);
   let next = fight;
   let draws = afterPick;
@@ -139,6 +165,25 @@ export function focusCost(before: Repo, after: Repo): number {
   return moved || after.commits.size > before.commits.size ? 1 : 0;
 }
 
+/** A protected branch only takes commits that arrive by merge. */
+export function breaksProtection(fight: FightState, after: Repo): boolean {
+  return fight.locked.some((name) => {
+    const tip = after.branches.get(name);
+    return tip !== undefined && !fight.repo.commits.has(tip) && commitById(after, tip).parents.length < 2;
+  });
+}
+
+/** The lines that came out of a merge conflict. Each one is its file's base from now on. */
+function keptLines(repo: Repo, commit: Commit, deck: readonly DeckFile[]): readonly DeckFile[] {
+  const [ours, theirs] = commit.parents;
+  if (ours === undefined || theirs === undefined) return [];
+  return [...mergeCommits(repo, ours, theirs).conflicts.keys()].flatMap((path) => {
+    const line = commit.tree.get(path)?.line ?? '';
+    const base = deck.find((file) => file.path === path);
+    return base && base.line !== line && readEffects(line).length > 0 ? [{ path, line }] : [];
+  });
+}
+
 function settleEnemy(fight: FightState, after: Repo, enemy: EnemyState, at: number): { enemy: EnemyState; events: GameEvent[] } {
   if (enemy.beaten) return { enemy, events: [] };
   const events: GameEvent[] = [];
@@ -172,7 +217,7 @@ export function settle(fight: FightState, after: Repo): { readonly fight: FightS
   const made = newCommits(before, after);
   if (made.length > 0) {
     const commits = made.map((id) => commitById(after, id));
-    events.push({ type: 'landed', commits: commits.map((c) => ({ id: c.id, message: c.message, bugs: bugsIn(c).length })) });
+    events.push({ type: 'landed', commits: commits.map((c) => ({ id: c.id, message: c.message, bugs: bugsIn(c).length, byEnemy: c.author === 'enemy' })) });
   }
   const block = oneTimeEffect(after, made, 'block', fight.blockSeen);
   const clean = made.map((id) => commitById(after, id)).filter((commit) => commit.author === 'player' && newBugs(after, commit).length === 0);
@@ -183,7 +228,10 @@ export function settle(fight: FightState, after: Repo): { readonly fight: FightS
     events.push(...settled.events);
     return settled.enemy;
   });
-  return { fight: { ...fight, repo: after, enemies, block: fight.block + gained, blockSeen: block.seen }, events };
+  const kept = made.flatMap((id) => keptLines(after, commitById(after, id), fight.deck));
+  events.push(...kept.map((file) => ({ type: 'kept' as const, ...file })));
+  const deck = fight.deck.map((file) => kept.find(({ path }) => path === file.path) ?? file);
+  return { fight: { ...fight, repo: after, enemies, deck, block: fight.block + gained, blockSeen: block.seen }, events };
 }
 
 /** Anything a command printed is no longer a secret. */
@@ -254,12 +302,74 @@ function dropFile(turn: TurnState, at: number, name: string, line: string): Turn
   return { ...turn, fight, events: [...turn.events, { type: 'dropped', enemy: at, path, ignored: matchesIgnore(fight.repo, path) }] };
 }
 
-function makeMove(mode: Mode, turn: TurnState, at: number): TurnState {
+const asEnemy = (before: Repo, after: Repo): Repo => ({
+  ...after,
+  commits: new Map([...after.commits].map(([id, commit]) => [id, before.commits.has(id) ? commit : { ...commit, author: 'enemy' }])),
+});
+
+/** Commits a file of its own to whatever branch the player is on. Only that file, so staged work stays staged. */
+function sabotage(turn: TurnState, at: number, move: Extract<Move, { kind: 'sabotage' }>): TurnState {
+  const before = turn.fight.repo;
+  const path = freeName(before, move.name);
+  const written = writeFile(turn.fight, path, move.line);
+  const line = `git commit -m "${move.message}" ${path}`;
+  const added = runWords(written.fight.repo, `git add ${path}`);
+  const result = added.ok ? runWords(added.repo, line) : added;
+  const stopped = result.ok && breaksProtection(turn.fight, result.repo);
+  const ok = result.ok && !stopped;
+  const settled = ok ? settle({ ...written.fight, repo: before }, asEnemy(before, result.repo)) : { fight: turn.fight, events: [] };
+  const output = stopped ? ['protected branch hook declined'] : result.output;
+  const event: GameEvent = { type: 'enemy-commit', enemy: at, line, branch: currentBranch(before) ?? 'HEAD', path, says: move.line, ok, output };
+  return { ...turn, fight: settled.fight, events: [...turn.events, event, ...settled.events] };
+}
+
+/** The files in the player's latest commit on the branch they started on. */
+function latestWork(fight: FightState): readonly Path[] {
+  const tip = fight.repo.branches.get(fight.home);
+  const start = new Set(fight.enemies.flatMap((enemy) => enemy.start));
+  const mine = tip === undefined ? [] : reachable(fight.repo, tip).filter((c) => c.author === 'player' && c.parents.length < 2 && !start.has(c.id));
+  const last = mine.at(-1);
+  return last ? changedFiles(fight.repo, last).filter(([, file]) => effect(file.line, 'hurt') === 0).map(([path]) => path) : [];
+}
+
+/** Copies one of those files, badly, and commits it from its own worktree. Git allows that only while nobody else is on the branch. */
+function crack(turn: TurnState, at: number, line: string): TurnState {
+  const { fight } = turn;
+  const branch = fight.enemies[at]?.branch ?? '';
+  const files = latestWork(fight);
+  const path = files[fight.turn % Math.max(1, files.length)] ?? null;
+  const event = { type: 'enemy-commit' as const, enemy: at, line: 'git commit -am "reflection"', branch, path, says: line, ok: path !== null, output: [] };
+  if (path === null) return { ...turn, events: [...turn.events, event] };
+  if (currentBranch(fight.repo) === branch || !fight.repo.branches.has(branch)) {
+    const output = [`fatal: '${branch}' is already used by worktree at '/dungeon'`];
+    return { ...turn, events: [...turn.events, { ...event, ok: false, output }] };
+  }
+  const file: FileVersion = { id: `v${fight.nextVersion}`, line };
+  const after = commitElsewhere(fight.repo, branch, new Map([[path, file]]), 'reflection', 'enemy');
+  const settled = settle({ ...fight, nextVersion: fight.nextVersion + 1 }, after);
+  return { ...turn, fight: settled.fight, events: [...turn.events, event, ...settled.events] };
+}
+
+/** Fallen heads grow back unless every one of them is down. */
+function regrow(turn: TurnState): TurnState {
+  const { fight } = turn;
+  const back = fight.enemies.flatMap((enemy, at) => (enemy.regrows && enemy.beaten ? [at] : []));
+  if (back.length === 0 || turn.hp === 0 || fight.enemies.every((enemy) => enemy.beaten)) return turn;
+  const enemies = fight.enemies.map((enemy, at) => (back.includes(at) ? { ...enemy, beaten: false, regrown: sum(hitsOn(fight, fight.repo, enemy)) } : enemy));
+  return { ...turn, fight: { ...fight, enemies }, events: [...turn.events, ...back.map((enemy) => ({ type: 'regrown' as const, enemy }))] };
+}
+
+function takeTurn(mode: Mode, turn: TurnState, at: number): TurnState {
   const enemy = turn.fight.enemies[at];
   if (!enemy || enemy.beaten || turn.hp === 0) return turn;
-  const move = nextMove(enemy);
   const enemies = turn.fight.enemies.map((e, i) => (i === at ? { ...e, step: e.step + 1 } : e));
-  const next = { ...turn, fight: { ...turn.fight, enemies } };
+  const moved = makeMove(mode, { ...turn, fight: { ...turn.fight, enemies } }, at, nextMove(enemy));
+  return enemy.always && moved.hp > 0 ? makeMove(mode, moved, at, enemy.always) : moved;
+}
+
+function makeMove(mode: Mode, next: TurnState, at: number, move: Move): TurnState {
+  const enemy = next.fight.enemies[at];
+  if (!enemy) return next;
   switch (move.kind) {
     case 'strike':
       return strike(next, enemy, at, strikeStrength(mode, move.amount));
@@ -269,6 +379,10 @@ function makeMove(mode: Mode, turn: TurnState, at: number): TurnState {
       return dropFile(next, at, move.name, move.line);
     case 'disguise':
       return { ...next, fight: { ...next.fight, disguise: move.line }, events: [...next.events, { type: 'disguised', enemy: at }] };
+    case 'sabotage':
+      return sabotage(next, at, move);
+    case 'crack':
+      return crack(next, at, move.line);
   }
 }
 
@@ -279,8 +393,8 @@ export function endTurn(mode: Mode, fight: FightState, hp: number): TurnState {
   const events: GameEvent[] = [{ type: 'turn-ended' }];
   if (pain > 0) events.push({ type: 'bug-pain', amount: pain, paths: bugs.map(([path]) => path) });
   let turn: TurnState = { fight, hp: Math.max(0, hp - pain), events };
-  for (let at = 0; at < fight.enemies.length; at += 1) turn = makeMove(mode, turn, at);
-  return turn;
+  for (let at = 0; at < fight.enemies.length; at += 1) turn = takeTurn(mode, turn, at);
+  return regrow(turn);
 }
 
 export function startTurn(fight: FightState, streams: Streams): FightStep {

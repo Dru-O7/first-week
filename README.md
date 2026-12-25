@@ -19,7 +19,7 @@ npm run dev
 |---|---|
 | `npm run check` | Types, for TypeScript and Svelte |
 | `npm test` | Engine, rules and content tests. Needs `git` on your path |
-| `npm run sim` | Five bots play 1,000 seeded runs each. Fails if a win rate leaves its target. `npm run sim 100` is quicker and rougher |
+| `npm run sim` | Five bots play 1,000 seeded runs each. Fails if a win rate leaves its target. `npm run sim 100` is quicker and rougher, and `npm run sim 1000 4` plays only the fourth bot |
 | `npm run build` | Lints, including the layer rules, then builds into `dist/` |
 | `npm run size` | Fails if the build is over its size budget |
 | `npm run test:e2e` | Plays the built game in Chromium |

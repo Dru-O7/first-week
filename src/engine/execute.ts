@@ -4,6 +4,7 @@ import { diff, init, log, reflog, show } from './commands/look';
 import { merge, revert } from './commands/merge';
 import { branch, checkout, reset, switchTo } from './commands/move';
 import { push } from './commands/push';
+import { stash } from './commands/stash';
 import type { Command } from './commands/shared';
 import { status } from './commands/status';
 import { closest } from './closest';
@@ -12,7 +13,7 @@ import { tokenize } from './tokenize';
 import type { ExecResult, Repo } from './types';
 
 const COMMANDS: Readonly<Record<string, Command>> = {
-  init, status, add, restore, rm, clean, commit, log, diff, show, branch, switch: switchTo, checkout, merge, revert, reset, reflog, push,
+  init, status, add, restore, rm, clean, commit, log, diff, show, branch, switch: switchTo, checkout, merge, revert, reset, reflog, push, stash,
 };
 
 export const COMMAND_NAMES: readonly string[] = Object.keys(COMMANDS);
@@ -21,7 +22,7 @@ const REAL_BUT_UNUSED = new Set(
   `am apply archive bisect blame bundle cat-file cherry cherry-pick citool clone config describe difftool fetch
   filter-branch format-patch fsck gc grep gui help hook ls-files ls-remote ls-tree maintenance mergetool mv notes
   pull range-diff rebase remote replace request-pull rerere rev-list rev-parse send-email shortlog sparse-checkout
-  stash submodule tag verify-commit whatchanged worktree`.split(/\s+/),
+  submodule tag verify-commit whatchanged worktree`.split(/\s+/),
 );
 
 function unknownCommand(repo: Repo, name: string): ExecResult {

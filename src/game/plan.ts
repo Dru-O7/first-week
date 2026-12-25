@@ -1,9 +1,10 @@
 import { enemyDef } from './fight';
 import { pickSome } from './random';
-import type { Content, EnemyId, Move, Room } from './types';
+import type { Act, Content, EnemyId, Move, Room } from './types';
 
 const FORKS = 5;
 const MOST_PATHS = 3;
+const MOST_INCIDENTS = 2;
 
 type Special = 'camp' | 'chest' | 'elite' | 'incident';
 
@@ -21,7 +22,10 @@ class Dice {
 }
 
 class Names {
-  private readonly used = new Set<string>(['main']);
+  private readonly used: Set<string>;
+  constructor(taken: readonly string[]) {
+    this.used = new Set(['main', ...taken]);
+  }
   take(names: readonly string[]): string {
     let name = names.find((option) => !this.used.has(option));
     for (let i = 2; name === undefined; i += 1) {
@@ -33,18 +37,19 @@ class Names {
   }
 }
 
-function extraMove(content: Content, enemy: EnemyId, dice: Dice): Move {
+function extraMove(content: Content, act: Act, enemy: EnemyId, dice: Dice): Move {
   const own = enemyDef(content, enemy).moves;
-  const others = content.act.enemies.filter((id) => id !== enemy).flatMap((id) => enemyDef(content, id).moves);
+  const others = act.enemies.filter((id) => id !== enemy).flatMap((id) => enemyDef(content, id).moves);
   const [move] = dice.some(others, 1);
   return move ?? own[0] ?? { kind: 'strike', amount: 10 };
 }
 
-function placeSpecials(content: Content, dice: Dice): readonly (readonly Special[])[] {
+function placeSpecials(act: Act, dice: Dice): readonly (readonly Special[])[] {
   const forks: Special[][] = Array.from({ length: FORKS }, () => []);
-  const all: readonly Special[] = ['camp', 'chest', 'elite', 'elite', ...content.act.incidents.map(() => 'incident' as const)];
+  const all: readonly Special[] = ['camp', 'chest', 'elite', 'elite', ...act.incidents.slice(0, MOST_INCIDENTS).map(() => 'incident' as const)];
   for (const special of all) {
-    const free = PLACES[special].filter((at) => {
+    const places = special === 'camp' && act.campFirst ? [0] : PLACES[special];
+    const free = places.filter((at) => {
       const there = forks[at] ?? [];
       return there.length < MOST_PATHS - 1 && !there.includes(special);
     });
@@ -53,15 +58,14 @@ function placeSpecials(content: Content, dice: Dice): readonly (readonly Special
   return forks;
 }
 
-function buildRoom(content: Content, special: Special, enemy: EnemyId, puzzle: string, names: Names, dice: Dice): Room {
-  const { act } = content;
+function buildRoom(content: Content, act: Act, special: Special, enemy: EnemyId, puzzle: string, names: Names, dice: Dice): Room {
   switch (special) {
     case 'camp':
       return { kind: 'camp', branch: names.take(act.camps) };
     case 'chest':
       return { kind: 'chest', branch: names.take(act.chests) };
     case 'elite':
-      return { kind: 'elite', branch: names.take([enemyDef(content, enemy).lair]), enemy, extra: extraMove(content, enemy, dice) };
+      return { kind: 'elite', branch: names.take([enemyDef(content, enemy).lair]), enemy, extra: extraMove(content, act, enemy, dice) };
     case 'incident':
       return { kind: 'incident', branch: names.take([content.puzzles[puzzle]?.room ?? puzzle]), puzzle };
   }
@@ -71,21 +75,23 @@ function buildRoom(content: Content, special: Special, enemy: EnemyId, puzzle: s
  * Lays out a whole act before the first step: five forks, a camp and the boss. Every fork has a plain
  * fight, one fork has a camp, and nothing depends on how the player does.
  */
-export function planAct(content: Content, stream: number): readonly [readonly (readonly Room[])[], number] {
-  const { act } = content;
+export function planAct(content: Content, act: Act, stream: number, taken: readonly string[] = []): readonly [readonly (readonly Room[])[], number] {
   const dice = new Dice(stream);
-  const names = new Names();
+  const names = new Names(taken);
   const incidents = [...dice.some(act.incidents, act.incidents.length)];
   const fight = (enemy: EnemyId): Room => ({ kind: 'fight', branch: names.take(enemyDef(content, enemy).rooms), enemy });
 
-  const forks = placeSpecials(content, dice).map((specials, at) => {
+  const forks = placeSpecials(act, dice).map((specials, at) => {
     const enemies = [...dice.some(act.enemies, act.enemies.length)];
-    if (at === 0) return [act.opener, ...enemies.filter((id) => id !== act.opener).slice(0, 1)].map(fight);
+    if (at === 0) {
+      const fights = [act.opener, ...enemies.filter((id) => id !== act.opener).slice(0, 1)].map(fight);
+      return [...fights, ...specials.map((special) => buildRoom(content, act, special, act.opener, '', names, dice))];
+    }
     const rooms = [fight(enemies.shift() ?? act.opener)];
     for (const special of specials) {
       const enemy = special === 'elite' ? enemies.shift() : act.opener;
       const puzzle = special === 'incident' ? incidents.shift() : '';
-      rooms.push(buildRoom(content, special, enemy ?? act.opener, puzzle ?? '', names, dice));
+      rooms.push(buildRoom(content, act, special, enemy ?? act.opener, puzzle ?? '', names, dice));
     }
     if (rooms.length === 1) rooms.push(fight(enemies.shift() ?? act.opener));
     return dice.some(rooms, rooms.length);

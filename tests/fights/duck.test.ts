@@ -27,9 +27,9 @@ function follow(seed: string, mode: Mode): Result {
     rules.add(hint.id);
     player.type(hint.command);
     commands += 1;
-    const refused = player.events.find((e: GameEvent) => e.type === 'refused' || (e.type === 'command' && !e.ok));
+    const refused = player.events.find((e: GameEvent) => e.type === 'refused' || (e.type === 'command' && !e.ok && e.problem?.kind !== 'conflict'));
     if (refused) throw new Error(`The Duck's \`${hint.command}\` failed in ${seed}: ${JSON.stringify(refused)}`);
-    if (commands > 600) throw new Error(`The Duck goes round in circles in ${seed}: ${hint.command}`);
+    if (commands > 1500) throw new Error(`The Duck goes round in circles in ${seed}: ${hint.command}`);
   }
   return { end: player.state.phase.kind, hp: player.state.hp, rules, longest, commands };
 }
@@ -37,7 +37,7 @@ function follow(seed: string, mode: Mode): Result {
 const follows = (mode: Mode, runs: number): readonly Result[] => Array.from({ length: runs }, (_, i) => follow(`DUCK-${i}`, mode));
 
 describe('the Duck', () => {
-  test('gets a player who only follows it through Act 1 in Guided', () => {
+  test('gets a player who only follows it through both acts in Guided', () => {
     const results = follows('guided', 300);
     const cleared = results.filter((r) => r.end === 'cleared');
     const mean = (pick: (r: Result) => number): string => (cleared.reduce((sum, r) => sum + pick(r), 0) / cleared.length).toFixed(1);

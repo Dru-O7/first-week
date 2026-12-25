@@ -1,11 +1,13 @@
 import { parseOptions } from '../options';
 import { matchAll } from '../pathspec';
 import { commitById, currentBranch, headCommit, headId, moveHead, storeCommit } from '../repo';
+import { record } from '../rerere';
 import { done, fail } from '../result';
 import { EMPTY_TREE, allPaths, conflictsOf, sameTree, statusOf, trackedPaths, withFiles } from '../trees';
 import type { Commit, ExecResult, Repo, Tree } from '../types';
 import { badOption, badPathspec, stage, subject } from './shared';
 import type { Command } from './shared';
+import { bringBack } from './stash';
 import { statusLines } from './status';
 
 interface Plan {
@@ -32,7 +34,6 @@ function planPaths(repo: Repo, specs: readonly string[], all: boolean): Plan | E
   if (repo.inProgress?.kind === 'merge') {
     return fail(repo, { kind: 'in-progress', operation: 'merge' }, 'fatal: cannot do a partial commit during a merge.');
   }
-  if (conflictsOf(repo).size > 0) return unmergedRefusal(repo);
   const files = match.paths.map((path) => [path, repo.workingTree.get(path)] as const);
   return { repo: stage(repo, files), tree: withFiles(headCommit(repo).tree, files) };
 }
@@ -82,11 +83,18 @@ function reflogAction(repo: Repo, message: string, amend: boolean): string {
   return `commit${repo.inProgress?.kind === 'merge' ? ' (merge)' : ''}: ${subject(message)}`;
 }
 
+/** Committing one path during a conflict is allowed, and leaves the other conflicts where they are. */
+function leftOver({ inProgress }: Repo): Repo['inProgress'] {
+  return inProgress && inProgress.conflicts.size > 0 ? { ...inProgress, kind: 'stash', autostash: null } : null;
+}
+
 function finish({ repo, tree }: Plan, message: string, amend: boolean): ExecResult {
   const author = amend ? headCommit(repo).author : 'player';
   const [stored, id] = storeCommit(repo, { parents: parentsFor(repo, amend), tree, message, author });
-  const next = { ...moveHead(stored, id, reflogAction(repo, message, amend)), inProgress: null };
-  return done(next, describeCommit(next));
+  const aside = repo.inProgress?.autostash ?? null;
+  const recorded = record({ ...moveHead(stored, id, reflogAction(repo, message, amend)), inProgress: leftOver(repo) });
+  const restored = bringBack(recorded.repo, aside);
+  return done(restored.repo, [...recorded.output, ...describeCommit(recorded.repo), ...restored.output]);
 }
 
 export const commit: Command = (repo, words) => {

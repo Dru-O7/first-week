@@ -85,21 +85,28 @@ button {
 }
 
 /* Each enemy keeps its colour wherever it appears. */
-.slime {
+.slime,
+.hydra {
   color: var(--moss);
 }
-.gremlin {
+.gremlin,
+.saboteur {
   color: var(--coin);
 }
-.imp {
+.imp,
+.knight {
   color: var(--frost);
 }
 .mimic,
+.bats,
 .camp {
   color: var(--ember);
 }
 .monolith {
   color: var(--dust);
+}
+.reaper {
+  color: var(--bone);
 }
 .chest,
 .relic {

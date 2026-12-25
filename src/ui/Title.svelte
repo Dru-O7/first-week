@@ -17,7 +17,7 @@
   <div class="start">
     <CommandBar {app} {view} bind:text />
     {#if view.saved}
-      <p>Press Enter to go back to room {view.saved.room} with {view.saved.hp} HP.</p>
+      <p>Press Enter to go back to act {view.saved.act}, room {view.saved.room}, with {view.saved.hp} HP.</p>
       <button type="button" class="new" onclick={() => app.newRun()}>Start a new run instead</button>
     {:else}
       <p>Press Enter or tap Run to start.</p>

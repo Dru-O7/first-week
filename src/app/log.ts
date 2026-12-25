@@ -1,7 +1,7 @@
 import { CONTENT, REFUSALS, SECRETS, explainProblem } from '../content/index';
 import type { Help } from '../content/index';
 import { COMMAND_NAMES, closest, quoteWords, situationOf, tokenize } from '../game/index';
-import type { GameEvent, GitProblem, RunState } from '../game/index';
+import type { FightState, GameEvent, GitProblem, RunState } from '../game/index';
 import { knownPaths, repoOf } from './lookups';
 
 export interface LogEntry {
@@ -46,7 +46,7 @@ const HOOK_HELP = 'Your pre-commit hook stopped this commit. It only does that o
 
 interface Teller {
   readonly run: RunState;
-  readonly name: string; // the enemy's name
+  readonly name: (at: number) => string; // "Typo Gremlin", or "Echo Bat on bat-2"
   readonly prompt: string;
 }
 type Tell<T extends GameEvent['type']> = (event: EventOf<T>, teller: Teller) => readonly NewEntry[];
@@ -63,23 +63,37 @@ const TELL: { readonly [T in GameEvent['type']]: Tell<T> } = {
     { prompt: '$', line, output: [], tone: 'error', help: { say: REFUSALS[why], fix: why === 'no-focus' ? 'end' : null } },
   ],
   secret: ({ line, secret }) => [{ prompt: '$', line, output: [SECRETS[secret]], tone: 'game', help: null }],
-  hit: ({ damage }, { name }) => [game(`${damage} damage to the ${name}.`)],
-  healed: ({ amount }, { name }) => [game(`Commits left the branch. ${amount} damage on the ${name} healed.`)],
+  hit: ({ damage, enemy }, { name }) => [game(`${damage} damage to the ${name(enemy)}.`)],
+  healed: ({ amount, enemy }, { name }) => [game(`Commits left the branch. ${amount} damage on the ${name(enemy)} healed.`)],
   block: ({ amount }) => [game(`${amount} block until your next turn.`)],
-  chill: ({ amount }, { name }) => [game(`The ${name}'s next strike is ${amount} weaker.`)],
-  beaten: (_, { name }) => [game(`The ${name} is beaten.`)],
+  chill: ({ amount, enemy }, { name }) => [game(`The next strike from the ${name(enemy)} is ${amount} weaker.`)],
+  beaten: ({ enemy }, { name }) => [game(`The ${name(enemy)} is beaten.`)],
   'bug-pain': ({ amount, paths }) => [game(`Bugs in your current commit cost ${amount} HP: ${paths.join(', ')}.`)],
-  strike: (event, { name }) => [game(strikeText(event, name))],
+  strike: (event, { name }) => [game(strikeText(event, name(event.enemy)))],
   'enemy-command': ({ line, lost, ok, output }, { prompt }) => {
     const result = lost.length > 0 ? [`Undone: ${lost.join(', ')}`] : ['Nothing was lost.'];
     return [{ prompt, line, output: ok ? result : output, tone: 'enemy', help: null }];
   },
-  dropped: ({ path, ignored }, { name }) => {
-    if (path === null) return [game(`The ${name} has no room to drop a bug.`)];
-    return [game(`The ${name} drops ${path} into your working tree.${ignored ? ' Your .gitignore hides it.' : ''}`)];
+  dropped: ({ path, ignored, enemy }, { name }) => {
+    if (path === null) return [game(`The ${name(enemy)} has no room to drop a bug.`)];
+    return [game(`The ${name(enemy)} drops ${path} into your working tree.${ignored ? ' Your .gitignore hides it.' : ''}`)];
   },
-  disguised: (_, { name }) => [game(`The ${name} hides a bug among your next cards.`)],
-  entered: ({ enemy, elite }) => [game(`The ${elite ? 'elite ' : ''}${CONTENT.enemies[enemy]?.name ?? 'enemy'} stands on main.`)],
+  disguised: ({ enemy }, { name }) => [game(`The ${name(enemy)} hides a bug among your next cards.`)],
+  'enemy-commit': ({ enemy, line, branch, path, says, ok, output }, { name, prompt }) => {
+    if (path === null) return [game(`The ${name(enemy)} finds nothing of yours to copy.`)];
+    return [{ prompt, line, output: ok ? [`${path} on ${branch} now says ${says}`] : output, tone: 'enemy', help: null }];
+  },
+  regrown: ({ enemy }, { name }) => [game(`The ${name(enemy)} grows back.`)],
+  kept: ({ path, line }) => [game(`You kept ${line}. From now on ${path} starts from that.`)],
+  act: ({ act, focus }) => [game(`Act ${act + 1}: ${CONTENT.acts[act]?.name ?? ''}. You have ${focus} focus a turn now.`)],
+  entered: ({ enemy, elite }) => {
+    const def = CONTENT.enemies[enemy];
+    const stands = def?.stands ?? [];
+    const where = stands.length > 1 ? `${stands.slice(0, -1).join(', ')} and ${stands.at(-1) ?? ''}` : (stands[0] ?? 'main');
+    const home = def?.start ?? 'main';
+    const rule = def?.rule === undefined ? [] : [def.rule.replaceAll('`', '')];
+    return [game(`You face the ${elite ? 'elite ' : ''}${def?.name ?? 'enemy'} on ${where}.${where === home ? '' : ` You start on ${home}.`}`, ...rule)];
+  },
   hooked: ({ line, paths }) => [
     { prompt: '$', line, output: [`pre-commit hook: bug found in ${paths.join(', ')}`], tone: 'error', help: { say: HOOK_HELP, fix: null } },
   ],
@@ -106,15 +120,24 @@ const TELL: { readonly [T in GameEvent['type']]: Tell<T> } = {
   cleared: silent,
 };
 
-function enemyOf(run: RunState, events: readonly GameEvent[]): string {
+function fightOf(run: RunState, events: readonly GameEvent[]): FightState | null {
   const won = events.find((event) => event.type === 'won');
-  if (won) return won.enemy;
-  return run.phase.kind === 'fight' || run.phase.kind === 'dead' ? (run.phase.fight.enemies[0]?.def ?? '') : '';
+  if (won) return won.fight;
+  return run.phase.kind === 'fight' || run.phase.kind === 'dead' ? run.phase.fight : null;
+}
+
+function tellerFor(run: RunState, fight: FightState | null): Teller {
+  const enemies = fight?.enemies ?? [];
+  const def = CONTENT.enemies[enemies[0]?.def ?? ''];
+  const name = (at: number): string => {
+    const one = def?.body ?? def?.name ?? 'enemy';
+    return enemies.length > 1 ? `${one} on ${enemies[at]?.branch ?? '?'}` : one;
+  };
+  return { run, name, prompt: `${def?.prompt ?? 'enemy'} $` };
 }
 
 /** Turns events into log lines. */
 export function describeEvents(run: RunState, events: readonly GameEvent[]): readonly NewEntry[] {
-  const def = CONTENT.enemies[enemyOf(run, events)];
-  const teller: Teller = { run, name: def?.name ?? 'enemy', prompt: `${def?.prompt ?? 'enemy'} $` };
+  const teller = tellerFor(run, fightOf(run, events));
   return events.flatMap((event) => (TELL[event.type] as Tell<GameEvent['type']>)(event, teller));
 }

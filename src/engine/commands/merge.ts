@@ -3,13 +3,15 @@ import { ancestors, isAncestor, mergeCommits, mergeTrees } from '../graph';
 import type { TreeMerge } from '../graph';
 import { parseOptions } from '../options';
 import { commitById, currentBranch, headId, headTree, logMove, moveHead, storeCommit } from '../repo';
+import { recall } from '../rerere';
 import { done, fail } from '../result';
 import { resolveRevision } from '../revisions';
 import { EMPTY_TREE, compareTrees, conflictsOf, matchesIgnore, sameTree, withFiles } from '../trees';
-import type { CommitId, Conflict, ExecResult, InProgress, Path, Repo } from '../types';
+import type { CommitId, ExecResult, InProgress, Path, Repo, StashEntry } from '../types';
 import { commit, describeCommit } from './commit';
-import { badOption, badRevision, plural, subject, wouldOverwrite } from './shared';
+import { badOption, badRevision, forgetPaused, plural, subject, wouldOverwrite } from './shared';
 import type { Command } from './shared';
+import { bringBack, conflictLine, putAside } from './stash';
 import { statusLines } from './status';
 
 type Paused = 'merge' | 'revert';
@@ -27,7 +29,10 @@ function abort(repo: Repo, kind: Paused): ExecResult {
     return fail(repo, { kind: 'would-overwrite', by: kind, paths, untracked: back.untracked }, ...paths.map((path) => `error: Entry '${path}' not uptodate. Cannot merge.`), 'fatal: Could not reset index file to revision \'HEAD\'.');
   }
   const reflog = logMove(repo, headId(repo), 'reset: moving to HEAD');
-  return done({ ...repo, index: back.index, workingTree: back.workingTree, inProgress: null, reflog });
+  const aside = repo.inProgress.autostash;
+  const cleared = forgetPaused({ ...repo, index: back.index, workingTree: back.workingTree, inProgress: { ...repo.inProgress, autostash: null }, reflog });
+  const restored = bringBack(cleared, aside);
+  return done(restored.repo, restored.output);
 }
 
 function notPaused(repo: Repo, kind: Paused, verb: 'abort' | 'continue'): ExecResult {
@@ -40,15 +45,12 @@ function resume(repo: Repo, kind: Paused): ExecResult {
   return repo.inProgress?.kind === kind ? commit(repo, ['--no-edit']) : notPaused(repo, kind, 'continue');
 }
 
-function conflictLine(path: Path, { ours, theirs }: Conflict, base: boolean, label: string): string {
-  if (ours && theirs) return `CONFLICT (${base ? 'content' : 'add/add'}): Merge conflict in ${path}`;
-  const [gone, kept] = ours ? [label, 'HEAD'] : ['HEAD', label];
-  return `CONFLICT (modify/delete): ${path} deleted in ${gone} and modified in ${kept}.`;
-}
-
 function pause(repo: Repo, state: InProgress, base: ReadonlyMap<Path, unknown>, last: readonly string[]): ExecResult {
   const lines = [...state.conflicts].map(([path, conflict]) => conflictLine(path, conflict, base.has(path), state.label));
-  return fail({ ...repo, inProgress: state }, { kind: 'conflict', paths: [...state.conflicts.keys()] }, ...lines, ...last);
+  const { repo: next, output } = recall({ ...repo, inProgress: state });
+  const left = [...conflictsOf(next).keys()];
+  const problem = left.length > 0 ? ({ kind: 'conflict', paths: left } as const) : ({ kind: 'solved-before', paths: [...state.conflicts.keys()] } as const);
+  return fail(next, problem, ...lines, ...output, ...last);
 }
 
 /** Puts a merge result in the index and working tree. Conflicted paths stay out of the index. */
@@ -59,7 +61,19 @@ function lay(repo: Repo, merged: TreeMerge, by: Paused): Repo | ExecResult {
   return { ...repo, index: withFiles(carried.index, unmerged), workingTree: carried.workingTree };
 }
 
+/** A merge that didn't pause gives the changes it put aside straight back, whether it worked or not. */
+function giveBack(result: ExecResult, aside: StashEntry | null): ExecResult {
+  if (!aside) return result;
+  const { repo, output } = bringBack(result.repo, aside);
+  return { ...result, repo, output: [...result.output, ...output] };
+}
+
 function fastForward(repo: Repo, name: string, target: CommitId): ExecResult {
+  const { repo: ready, aside } = putAside(repo);
+  return giveBack(forwardTo(ready, name, target), aside);
+}
+
+function forwardTo(repo: Repo, name: string, target: CommitId): ExecResult {
   const { tree } = commitById(repo, target);
   const carried = carryOver(headTree(repo), tree, repo.index, repo.workingTree, (path) => matchesIgnore(repo, path));
   if (!carried.ok) return wouldOverwrite(repo, 'merge', carried);
@@ -80,14 +94,26 @@ function mergeMessage(repo: Repo, name: string): string {
   return `Merge ${remote} '${name}'${into === 'main' ? '' : ` into ${into}`}`;
 }
 
-function trueMerge(repo: Repo, name: string, target: CommitId, message: string): ExecResult {
+function trueMerge(before: Repo, name: string, target: CommitId, message: string): ExecResult {
+  const { repo, aside } = putAside(before);
+  const result = mergeInto(repo, name, target, message);
+  const { inProgress } = result.repo;
+  if (aside && inProgress) return { ...result, repo: { ...result.repo, inProgress: { ...inProgress, autostash: aside } } };
+  return giveBack(result, aside);
+}
+
+function mergeInto(repo: Repo, name: string, target: CommitId, message: string): ExecResult {
   const staged = compareTrees(headTree(repo), repo.index).map(({ path }) => path);
-  if (staged.length > 0) return wouldOverwrite(repo, 'merge', { paths: staged, untracked: false });
+  if (staged.length > 0) {
+    // Git gives up only after it has started, and that leaves a line in the reflog.
+    const reflog = logMove(repo, headId(repo), `merge ${name}: updating HEAD`);
+    return wouldOverwrite({ ...repo, reflog }, 'merge', { paths: staged, untracked: false });
+  }
   const merged = mergeCommits(repo, headId(repo), target);
   const laid = lay(repo, merged, 'merge');
   if ('ok' in laid) return laid;
   if (merged.conflicts.size > 0) {
-    const state: InProgress = { kind: 'merge', conflicts: merged.conflicts, other: target, label: name, message };
+    const state: InProgress = { kind: 'merge', conflicts: merged.conflicts, other: target, label: name, message, autostash: null };
     const base = new Map([...headTree(repo)].filter(([path]) => !isAddedOnBoth(repo, path, target)));
     return pause(laid, state, base, ['Automatic merge failed; fix conflicts and then commit the result.']);
   }
@@ -180,7 +206,7 @@ function revertCommit(repo: Repo, target: CommitId): ExecResult {
   if ('ok' in laid) return laid;
   const message = revertMessage(undone.message, target);
   const label = `parent of ${target} (${subject(undone.message)})`;
-  const state: InProgress = { kind: 'revert', conflicts: merged.conflicts, other: target, label, message };
+  const state: InProgress = { kind: 'revert', conflicts: merged.conflicts, other: target, label, message, autostash: null };
   if (merged.conflicts.size > 0) {
     return pause(laid, state, undone.tree, [`error: could not revert ${target}... ${subject(undone.message)}`]);
   }

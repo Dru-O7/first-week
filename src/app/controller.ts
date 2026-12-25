@@ -33,7 +33,7 @@ export interface AppView {
   readonly textView: boolean;
   readonly notice: string | null;
   readonly run: RunView | null;
-  readonly saved: { readonly room: number; readonly hp: number } | null; // a run to go back to
+  readonly saved: { readonly act: number; readonly room: number; readonly hp: number } | null; // a run to go back to
   readonly stars: number; // banked over every run
   readonly practice: { readonly enemy: EnemyId; readonly name: string } | null; // an enemy that keeps winning
   readonly log: readonly LogEntry[];
@@ -57,7 +57,7 @@ function kindOf(line: string): string {
   const [git = '', name = '', option = ''] = (tokens.ok ? tokens.commands[0] : undefined) ?? [];
   if (git !== 'git') return git;
   if (name === 'add') return option === '.' ? 'add .' : 'add path';
-  return ['--staged', '-am'].includes(option) ? `${name} ${option}` : name;
+  return ['--staged', '-am', '--amend', '--abort', 'pop'].includes(option) ? `${name} ${option}` : name;
 }
 
 export class App {
@@ -183,6 +183,9 @@ export class App {
     this.#screen = 'run';
     this.#notice = null;
     if (this.#log.length === 0) this.#add([{ prompt: '', line: '', output: ['Welcome back. Everything is where you left it.'], tone: 'game', help: null }]);
+    this.#beat += 1; // so the next action doesn't share these lines
+    this.#events = [];
+    this.#finale = null;
     this.#publish();
   }
 
@@ -273,7 +276,7 @@ export class App {
     const tokens = tokenize(line);
     const words = tokens.ok && tokens.commands.length === 1 ? (tokens.commands[0] ?? []) : [];
     const rest = words[0] === 'git' ? words.slice(1) : words;
-    if (rest[0] !== 'commit' || !this.#run || repoOf(this.#run).inProgress) return false;
+    if (rest[0] !== 'commit' || !this.#run || (repoOf(this.#run).inProgress?.kind ?? 'stash') !== 'stash') return false;
     const plain = rest.slice(1).every((word) => word === '-a' || word === '--all' || !word.startsWith('-'));
     return plain && preview(CONTENT, this.#run, `${line} -m "x"`).ok;
   }
@@ -396,7 +399,7 @@ export class App {
       textView: this.#profile.textView,
       notice: this.#notice,
       run: shown,
-      saved: run && this.#canResume() ? { room: run.cleared + 1, hp: run.hp } : null,
+      saved: run && this.#canResume() ? { act: run.act + 1, room: run.cleared + 1, hp: run.hp } : null,
       stars: this.#profile.stars,
       practice: this.#practice(),
       log: this.#log,

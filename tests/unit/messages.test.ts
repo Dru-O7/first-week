@@ -3,7 +3,7 @@ import { commitElsewhere, createRepo, editFiles, execute } from '../../src/engin
 import type { ExecResult, Repo } from '../../src/engine/index';
 
 const files = new Map([['fire/ember', { id: 'a', line: 'burn 4' }], ['guard/oak', { id: 'b', line: 'block 4' }]]);
-const start = createRepo(files, 'start', true);
+const start = createRepo(files, 'start', { origin: true });
 const edited = editFiles(start, [['fire/ember', { id: 'c', line: 'burn 5' }]]);
 const run = (repo: Repo, line: string): ExecResult => execute(repo, line);
 const text = (repo: Repo, line: string): string => run(repo, line).output.join('\n');

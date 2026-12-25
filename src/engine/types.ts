@@ -23,6 +23,7 @@ export type Head =
   | { readonly kind: 'detached'; readonly commit: CommitId };
 
 export interface StashEntry {
+  readonly label: string; // "WIP on main: a1b2c3d fix"
   readonly base: CommitId;
   readonly index: Tree;
   readonly workingTree: Tree;
@@ -38,13 +39,27 @@ export interface Conflict {
   readonly theirs: FileVersion | null;
 }
 
-/** A paused merge, cherry-pick, revert or rebase. Conflicted paths are missing from the index until resolved. */
+/** What Git can pause halfway, and finish or abort. */
+export type Operation = 'merge' | 'cherry-pick' | 'revert' | 'rebase';
+
+/**
+ * A paused operation. The kind `stash` means there are conflicts but nothing to finish or abort, which is
+ * what `git stash pop` leaves behind. It's over once every path is resolved. Conflicted paths are missing
+ * from the index until then.
+ */
 export interface InProgress {
-  readonly kind: 'merge' | 'cherry-pick' | 'revert' | 'rebase';
+  readonly kind: Operation | 'stash';
   readonly conflicts: ReadonlyMap<Path, Conflict>;
   readonly other: CommitId; // the commit being merged or reverted
   readonly label: string; // what Git calls the other side
   readonly message: string; // used when the player commits without -m
+  readonly autostash: StashEntry | null; // restored once this is over
+}
+
+/** Git's memory of solved conflicts (`rerere.enabled` and `rerere.autoupdate`). Keys hold both lines. */
+export interface Rerere {
+  readonly open: ReadonlyMap<Path, string>; // conflicts that nobody has solved yet
+  readonly known: ReadonlyMap<string, FileVersion>;
 }
 
 export interface Repo {
@@ -60,6 +75,8 @@ export interface Repo {
   readonly reflog: readonly ReflogEntry[]; // newest first
   readonly inProgress: InProgress | null;
   readonly ignore: readonly string[]; // patterns such as *.bug, as in .gitignore
+  readonly autostash: boolean; // merge.autostash
+  readonly rerere: Rerere | null; // null when it's turned off
 }
 
 /** Why a command was refused or paused, for help text. Git's own words are in `output`. */
@@ -79,8 +96,10 @@ export type GitProblem =
   | { readonly kind: 'amend-empty' }
   | { readonly kind: 'would-overwrite'; readonly by: OverwriteCause; readonly paths: readonly Path[]; readonly untracked: boolean }
   | { readonly kind: 'conflict'; readonly paths: readonly Path[] }
+  | { readonly kind: 'solved-before'; readonly paths: readonly Path[] }
+  | { readonly kind: 'no-stash' }
   | { readonly kind: 'unmerged'; readonly paths: readonly Path[] }
-  | { readonly kind: 'in-progress'; readonly operation: InProgress['kind'] }
+  | { readonly kind: 'in-progress'; readonly operation: Operation }
   | { readonly kind: 'nothing-in-progress'; readonly operation: string }
   | { readonly kind: 'index-not-clean'; readonly command: string }
   | { readonly kind: 'clean-needs-force' }
@@ -98,7 +117,7 @@ export type GitProblem =
   | { readonly kind: 'no-upstream'; readonly branch: string }
   | { readonly kind: 'detached-push' };
 
-export type OverwriteCause = 'checkout' | 'merge' | 'revert';
+export type OverwriteCause = 'checkout' | 'merge' | 'revert' | 'stash';
 
 export interface ExecResult {
   readonly repo: Repo; // the same reference when nothing changed

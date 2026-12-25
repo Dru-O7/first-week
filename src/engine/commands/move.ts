@@ -6,10 +6,10 @@ import { isWildcard, matchAll } from '../pathspec';
 import { commitById, currentBranch, headId, headTree, logMove, moveHead } from '../repo';
 import { done, fail } from '../result';
 import { clashingBranch, isValidBranchName, previousPlace, resolveRevision } from '../revisions';
-import { allPaths, conflictsOf, matchesIgnore, statusOf, trackedPaths, withFiles } from '../trees';
+import { allPaths, conflictsOf, matchesIgnore, statusOf } from '../trees';
 import type { CommitId, ExecResult, Head, Repo } from '../types';
 import { checkoutFiles, restoreFromIndex, takeSide } from './files';
-import { badOption, badPathspec, badRevision, subject, unstage, wouldOverwrite } from './shared';
+import { badOption, badPathspec, badRevision, forgetPaused, subject, unstage, wipe, wouldOverwrite } from './shared';
 import type { Command } from './shared';
 
 const OPERATION = { merge: 'merging', 'cherry-pick': 'cherry-picking', revert: 'reverting', rebase: 'rebasing' } as const;
@@ -22,7 +22,7 @@ function moveTo(repo: Repo, target: CommitId, head: Head, label: string, output:
   const action = `checkout: moving from ${placeName(repo)} to ${label}`;
   const reflog = head.kind === 'detached' ? logMove(repo, target, action) : [{ commit: target, action }, ...repo.reflog];
   const { index, workingTree } = carried;
-  return done({ ...repo, head, index, workingTree, reflog, inProgress: null }, [output]);
+  return done({ ...forgetPaused(repo), head, index, workingTree, reflog }, [output]);
 }
 
 function toBranch(repo: Repo, name: string, target: CommitId): ExecResult {
@@ -55,20 +55,36 @@ function newBranch(repo: Repo, name: string, start: string): ExecResult | Commit
     : fail(repo, { kind: 'branch-exists', name: clash }, `fatal: cannot lock ref 'refs/heads/${name}': 'refs/heads/${clash}' exists`);
 }
 
-function createAndSwitch(repo: Repo, name: string, start: string): ExecResult {
+/** Without a start point nothing has to move, so Git doesn't even look at conflicts. They stay, and a paused merge is forgotten. */
+function branchHere(repo: Repo, name: string): ExecResult {
+  const target = newBranch(repo, name, 'HEAD');
+  if (typeof target !== 'string') return target;
+  const conflicts = conflictsOf(repo).size > 0 && repo.inProgress ? { ...repo.inProgress, kind: 'stash' as const, autostash: null } : null;
+  const reflog = [{ commit: target, action: `checkout: moving from ${placeName(repo)} to ${name}` }, ...repo.reflog];
+  const branches = new Map(repo.branches).set(name, target);
+  return done({ ...forgetPaused(repo), head: { kind: 'branch', name }, branches, reflog, inProgress: conflicts }, [`Switched to a new branch '${name}'`]);
+}
+
+function createAndSwitch(repo: Repo, name: string, start: string | undefined): ExecResult {
+  if (start === undefined) return branchHere(repo, name);
   const target = newBranch(repo, name, start);
   if (typeof target !== 'string') return target;
   const moved = moveTo(repo, target, { kind: 'branch', name }, name, `Switched to a new branch '${name}'`);
   return moved.ok ? { ...moved, repo: { ...moved.repo, branches: new Map(repo.branches).set(name, target) } } : moved;
 }
 
+/** Why `git switch` won't leave: something is paused, or a conflict is in the way. */
+function stuck(repo: Repo, staysHere: boolean): ExecResult | null {
+  const operation = repo.inProgress?.kind ?? 'stash';
+  if (operation === 'stash') return staysHere ? null : unresolvedFirst(repo);
+  return fail(repo, { kind: 'in-progress', operation }, `fatal: cannot switch branch while ${OPERATION[operation]}`);
+}
+
 function switchParsed(repo: Repo, { flags, values, args }: Parsed): ExecResult {
-  if (repo.inProgress) {
-    const operation = repo.inProgress.kind;
-    return fail(repo, { kind: 'in-progress', operation }, `fatal: cannot switch branch while ${OPERATION[operation]}`);
-  }
   const created = values.get('create')?.at(-1);
-  if (created !== undefined) return createAndSwitch(repo, created, args[0] ?? 'HEAD');
+  const held = stuck(repo, created !== undefined && args[0] === undefined);
+  if (held) return held;
+  if (created !== undefined) return createAndSwitch(repo, created, args[0]);
   const typed = args[0];
   if (flags.has('detach')) return detachAt(repo, typed ?? 'HEAD');
   if (typed === undefined) return fail(repo, { kind: 'usage', command: 'switch' }, 'fatal: missing branch or commit argument');
@@ -117,7 +133,7 @@ function checkoutArgs(repo: Repo, args: readonly string[], paths: readonly strin
 
 function checkoutParsed(repo: Repo, { flags, values, args, paths }: Parsed): ExecResult {
   const created = values.get('create')?.at(-1);
-  if (created !== undefined) return unresolvedFirst(repo) ?? createAndSwitch(repo, created, args[0] ?? 'HEAD');
+  if (created !== undefined) return (args[0] === undefined ? null : unresolvedFirst(repo)) ?? createAndSwitch(repo, created, args[0]);
   if (flags.has('detach')) return unresolvedFirst(repo) ?? detachAt(repo, args[0] ?? 'HEAD');
   const side = flags.has('ours') ? 'ours' : 'theirs';
   if (flags.has(side)) {
@@ -201,19 +217,16 @@ function unstagedLines(repo: Repo): readonly string[] {
 
 function resetCommit(repo: Repo, target: CommitId, mode: ResetMode, name: string): ExecResult {
   if (mode === 'soft' && (repo.inProgress?.kind === 'merge' || conflictsOf(repo).size > 0)) {
-    return fail(repo, { kind: 'in-progress', operation: repo.inProgress?.kind ?? 'merge' }, 'fatal: Cannot do a soft reset in the middle of a merge.');
+    return fail(repo, { kind: 'in-progress', operation: 'merge' }, 'fatal: Cannot do a soft reset in the middle of a merge.');
   }
   const { tree, message } = commitById(repo, target);
   const moved = moveHead(repo, target, `reset: moving to ${name}`);
   if (mode === 'soft') return done(moved);
-  const index = tree;
   if (mode === 'mixed') {
-    const next = { ...moved, index, inProgress: null };
+    const next = { ...forgetPaused(moved), index: tree };
     return done(next, unstagedLines(next));
   }
-  const removed = trackedPaths(repo).map((path) => [path, null] as const);
-  const workingTree = withFiles(withFiles(repo.workingTree, removed), tree);
-  return done({ ...moved, index, workingTree, inProgress: null }, [`HEAD is now at ${target} ${subject(message)}`]);
+  return done(forgetPaused(wipe(moved, tree)), [`HEAD is now at ${target} ${subject(message)}`]);
 }
 
 function resetNamedPaths(repo: Repo, from: CommitId, specs: readonly string[], checked: boolean): ExecResult {

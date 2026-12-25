@@ -12,18 +12,22 @@ export function changedFiles(repo: Repo, commit: Commit): readonly FileEntry[] {
   return commitChanges(repo, commit).flatMap(({ path, to }) => (to ? [[path, to] as const] : []));
 }
 
+function versionsIn(repo: Repo, commits: ReadonlySet<CommitId>): Set<VersionId> {
+  const trees = [...commits].flatMap((id) => [...(repo.commits.get(id)?.tree.values() ?? [])]);
+  return new Set(trees.map((file) => file.id));
+}
+
 /**
  * Damage is worked out from history, never stored. `start` holds the commits that were on this enemy's
- * branch when the fight began. `signed` lets commits of one file ignore armour. Rewinding a commit takes its damage away, and no file version counts twice.
+ * branch when the fight began. `signed` lets commits of one file ignore armour. Rewinding a commit takes its
+ * damage away, and no file version counts twice. `also` adds commits that aren't on the branch yet.
  */
-export function damageHistory(repo: Repo, branch: string, start: ReadonlySet<CommitId>, armour = 0, signed = false): readonly Hit[] {
+export function damageHistory(repo: Repo, branch: string, start: ReadonlySet<CommitId>, armour = 0, signed = false, also: readonly CommitId[] = []): readonly Hit[] {
   const tip = repo.branches.get(branch);
   if (tip === undefined) return [];
-  const seen = new Set<VersionId>();
-  for (const id of start) for (const file of repo.commits.get(id)?.tree.values() ?? []) seen.add(file.id);
-
+  const seen = versionsIn(repo, start);
   const hits: Hit[] = [];
-  for (const commit of reachable(repo, tip)) {
+  for (const commit of reachable(repo, tip, ...also)) {
     if (start.has(commit.id) || commit.parents.length > 1) continue;
     const changes = changedFiles(repo, commit);
     const fresh = changes.filter(([, file]) => !seen.has(file.id));

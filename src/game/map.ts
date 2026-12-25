@@ -36,7 +36,7 @@ export function starsOf(map: Repo): Stars {
 }
 
 export function startMap(deck: readonly DeckFile[]): Repo {
-  return createRepo(new Map(deck.map(({ path, line }) => [path, { id: `m-${path}`, line }])), 'enter the dungeon', true);
+  return createRepo(new Map(deck.map(({ path, line }) => [path, { id: `m-${path}`, line }])), 'enter the dungeon', { origin: true });
 }
 
 /** Puts files on the map's floor. They're untracked until someone stages them. */
@@ -48,6 +48,13 @@ const runWords = (map: Repo, ...words: readonly string[]): Repo => executeWords(
 
 /** Commits what's staged on the branch HEAD is on. */
 export const save = (map: Repo, message: string): Repo => runWords(map, 'commit', '-m', message);
+
+/** Lines kept out of a merge conflict stay in the deck for the rest of the run. */
+export function keepLines(map: Repo, deck: readonly DeckFile[]): Repo {
+  const now = deckOf(map);
+  const changed = deck.filter(({ path, line }) => now.some((file) => file.path === path && file.line !== line));
+  return changed.length === 0 ? map : save(runWords(lay(map, changed), 'add', ...changed.map(({ path }) => path)), 'Keep the lines you chose');
+}
 
 /** Commits the cleared room to its branch, stars included, and brings `main` up to it. */
 export function clearRoom(map: Repo, room: Room, message: string, stars: number): Repo {

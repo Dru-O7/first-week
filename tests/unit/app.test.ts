@@ -2,14 +2,15 @@ import * as fc from 'fast-check';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { decodeProfile, decodeRun, encodeRun } from '../../src/app/codec';
 import { App } from '../../src/app/index';
-import type { AppView, Ports } from '../../src/app/index';
+import type { AppView, Ports, Scene } from '../../src/app/index';
 import { hintFor } from '../../src/app/duck';
 import { completions } from '../../src/app/lookups';
 import { runView } from '../../src/app/view';
 import { CONTENT, explainDeath } from '../../src/content/index';
 import { NEW_PLAYER, dispatch, startRun } from '../../src/game/index';
 import type { RunStart, RunState } from '../../src/game/index';
-import { Player } from '../fights/helpers';
+import { piecesOf } from '../../src/ui/words';
+import { Player, act2 } from '../fights/helpers';
 
 const RUN = 'detached-head/run';
 let store: Map<string, string>;
@@ -140,13 +141,13 @@ describe('losing', () => {
     expect(view.ghost).toBe('git init');
   });
   test('names the branch when the commits never reached the enemy', async () => {
-    expect((await lose('git switch -c side')).run?.ending?.why[0]).toBe(
-      'You were on `side`, but the Typo Gremlin stood on `main`, so your last commits never reached it.',
+    expect((await lose('git switch -c side', 'end', 'git add fire/ && git commit -m b')).run?.ending?.why[0]).toBe(
+      'You were on `side`, but the Typo Gremlin stood on `main`, so your last commits never arrived there.',
     );
   });
   test('blames the bug when a bug did it', () => {
-    const cause = { enemy: 'gremlin', by: 'bugs', lost: [], lostTo: null, away: null } as const;
-    expect(explainDeath(cause, 'Typo Gremlin', 0)[1]).toBe('`git revert` undoes a commit that brought a bug in.');
+    const cause = { enemy: 'gremlin', by: 'bugs', strength: 0, lost: [], lostTo: null, away: null, stood: 'main' } as const;
+    expect(explainDeath(cause, 'Typo Gremlin')[1]).toBe('`git revert` undoes a commit that brought a bug in.');
     const player = Player.facing('gremlin', 'BUGGED').type('end').type('git add typo.bug && git commit -m oops');
     const dying = { ...player.state, hp: 3 };
     const { state } = dispatch(CONTENT, dying, { type: 'end-turn' });
@@ -164,6 +165,18 @@ describe('prices', () => {
     expect(app.price('git add . && git commit -m "x"')?.label).toBe('1 focus');
   });
 });
+
+/** Fells one head alone and ends the turn, so it grows back. */
+function regrown(): Player {
+  const hydra = act2('hydra', { mode: 'guided', files: [{ path: 'fire/meteor', line: 'burn 8' }] });
+  for (let i = 0; i < 60 && !hydra.all.some(({ type }) => type === 'regrown'); i += 1) {
+    const ready = (hydra.s.enemies[0]?.waiting?.damage ?? 0) >= 40;
+    hydra.type(ready ? 'git stash' : 'git add . && git commit -m more');
+    if (ready) hydra.type('git switch head-1').type('git merge main');
+    if (ready || hydra.fight.focus === 0 || hydra.s.files.length === 0) hydra.type('end');
+  }
+  return hydra;
+}
 
 describe('saves', () => {
   test('closing the tab in the middle of a fight loses nothing', async () => {
@@ -184,6 +197,17 @@ describe('saves', () => {
       .type('git merge side');
     const saved = { state: player.state, commands: ['x'] };
     expect(decodeRun(encodeRun(saved))).toEqual(saved);
+  });
+  test('so do conflicts, stashes, protected branches, regrown heads and remembered conflicts', () => {
+    const conflict = act2('knight', { mode: 'guided', relics: ['rerere', 'autostash'] }).type('git add fire/ && git commit -m work').type('end').type('git stash').type('git switch mirror && git merge main');
+    expect(conflict.s.paused).toBe('merge');
+    const path = conflict.s.files.find(({ sides }) => sides !== null)?.path ?? '';
+    const kept = act2('knight', { mode: 'guided', relics: ['rerere'] }).type('git add fire/ && git commit -m work').type('end').type('git stash').type('git switch mirror && git merge main');
+    kept.type(`git checkout --theirs ${path} && git add ${path} && git commit --no-edit`);
+    expect(kept.fight.repo.rerere?.known.size).toBe(1);
+    const hydra = regrown();
+    expect(hydra.fight.enemies[0]?.regrown).toBeGreaterThan(0);
+    for (const { state } of [conflict, kept, hydra]) expect(decodeRun(encodeRun({ state, commands: [] }))?.state).toEqual(state);
   });
   test('a broken save is set aside with a message', async () => {
     for (const bad of ['{', '{}', '{"version":99}', 'null']) {
@@ -231,6 +255,46 @@ describe('saves', () => {
     let { state } = startRun(CONTENT, report.seed, report.mode, report.start);
     for (const text of report.commands) state = dispatch(CONTENT, state, text === 'undo' ? { type: 'undo' } : { type: 'line', text }).state;
     expect(state).toEqual(decodeRun(store.get(RUN) ?? '')?.state);
+  });
+});
+
+describe('several enemies', () => {
+  const sceneOf = (player: Player): Extract<Scene, { kind: 'fight' }> => {
+    const { scene } = runView(player.state);
+    if (scene.kind !== 'fight') throw new Error('Not a fight');
+    return scene;
+  };
+  test('are told together while they do the same', () => {
+    const { foe, enemies } = sceneOf(act2('bats'));
+    expect(foe).toMatchObject({ name: 'Echo Bats', moves: [{ when: 'Next', who: null, label: 'strike 5 each', effect: 'You lose 15 HP.' }] });
+    expect(enemies.map(({ branch }) => branch)).toEqual(['bat-1', 'bat-2', 'bat-3']);
+  });
+  test('are told apart when one does something else', () => {
+    const player = Player.in({ kind: 'elite', branch: 'bat-cathedral', enemy: 'bats', extra: { kind: 'git', command: 'git reset --hard' } }, { act: 1 }).type('end');
+    expect(sceneOf(player).foe.moves.map(({ who, label }) => [who, label])).toEqual([['bat-1', 'git reset --hard'], ['bat-2, bat-3', 'strike 5 each']]);
+  });
+  test('a move made every turn is listed too', () => {
+    const { foe, enemies } = sceneOf(act2('knight'));
+    expect(foe.moves.map(({ when, label }) => `${when}: ${label}`)).toEqual(['Next: strike 12', 'Also: commit a cracked copy']);
+    expect(enemies[0]).toMatchObject({ branch: 'mirror', locked: true, waiting: null });
+  });
+  test('the log names the one it means, and shows what an enemy committed', async () => {
+    const lines = async (player: Player, ...typed: string[]): Promise<readonly string[]> => {
+      store.set(RUN, encodeRun({ state: player.state, commands: [] }));
+      const app = await open();
+      app.resume();
+      for (const line of typed) app.submit(line);
+      return app.view.log.flatMap(({ prompt, line, output }) => [`${prompt} ${line}`.trim(), ...output]);
+    };
+    expect(await lines(act2('bats'), 'end')).toContain('The Echo Bat on bat-2 strikes. You lose 5 HP.');
+    const sabotage = await lines(act2('saboteur'), 'end', 'end');
+    expect(sabotage).toEqual(expect.arrayContaining(['saboteur $ git commit -m "tiny cleanup" oops.bug', 'oops.bug on main now says hurt 4']));
+    const door = Player.before({ kind: 'fight', branch: 'here', enemy: 'knight' }, { act: 1 });
+    expect(await lines(door, 'git switch here')).toEqual(expect.arrayContaining(['You face the Mirror Knight on mirror. You start on main.', 'mirror is protected, so changes only arrive there by merge.']));
+  });
+  test('a hydra head is not mistaken for HEAD', () => {
+    expect(piecesOf('A fallen head grows back')).toEqual([{ kind: 'text', text: 'A fallen head grows back' }]);
+    expect(piecesOf('one before HEAD')).toContainEqual({ kind: 'word', text: 'HEAD', word: 'HEAD' });
   });
 });
 
@@ -301,10 +365,10 @@ describe('what outlives a run', () => {
     expect(app.view.practice).toBeNull();
   });
   test('falling says how many stars were lost, and what a hard reset does', () => {
-    const cause = { enemy: 'monolith', by: 'strike', lost: ['fire/ember'], lostTo: 'git reset --hard', away: null } as const;
-    expect(explainDeath(cause, 'Monolith', 18)).toEqual([
+    const cause = { enemy: 'monolith', by: 'strike', strength: 18, lost: ['fire/ember'], lostTo: 'git reset --hard', away: null, stood: 'main' } as const;
+    expect(explainDeath(cause, 'Monolith')).toEqual([
       "The Monolith ran `git reset --hard` and wiped 1 file you hadn't committed. Then it struck for 18.",
-      'Only commits survive a hard reset, so commit before it comes.',
+      'Commits survive a hard reset, and so does the stash. Use one of them before it comes.',
     ]);
     const player = Player.in({ kind: 'boss', branch: 'monolith-hall', enemy: 'monolith' }, { files: [{ path: 'rooms/a', line: 'star 2' }] });
     while (player.state.phase.kind === 'fight') player.type('end');

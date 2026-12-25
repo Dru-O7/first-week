@@ -1,6 +1,6 @@
 import * as fc from 'fast-check';
 import { describe, expect, test } from 'vitest';
-import { commitChanges, createRepo, editFiles, execute, executeWords, headId, quoteWords, tokenize } from '../../src/engine/index';
+import { NO_MEMORY, commitChanges, createRepo, editFiles, execute, executeWords, headId, quoteWords, tokenize } from '../../src/engine/index';
 import type { FileVersion, Repo } from '../../src/engine/index';
 import { START } from '../parity/harness';
 import type { Script } from '../parity/harness';
@@ -30,14 +30,11 @@ function deepFreeze(value: unknown): void {
 function play(steps: Script, check: (before: Repo, after: Repo, words: readonly string[]) => void): void {
   let repo = fresh();
   steps.forEach((step, i) => {
-    if (step.kind === 'ignore') {
-      repo = { ...repo, ignore: ['*.bug'] };
-      return;
-    }
-    if (step.kind !== 'git') {
-      repo = editFiles(repo, [[step.path, step.kind === 'edit' ? file(`e${i}`) : null]]);
-      return;
-    }
+    if (step.kind === 'ignore') repo = { ...repo, ignore: ['*.bug'] };
+    if (step.kind === 'autostash') repo = { ...repo, autostash: true };
+    if (step.kind === 'rerere') repo = { ...repo, rerere: NO_MEMORY };
+    if (step.kind === 'edit' || step.kind === 'delete') repo = editFiles(repo, [[step.path, step.kind === 'edit' ? file(`e${i}`) : null]]);
+    if (step.kind !== 'git') return;
     const ids = [...repo.commits.keys()];
     const words = step.words.map((word) => word.replace(/#(\d+)/, (_, n: string) => ids[Number(n) % ids.length] ?? ''));
     deepFreezeRepo(repo);
@@ -59,7 +56,7 @@ describe('the engine', () => {
     const word = fc.oneof(
       fc.string(),
       fc.constantFrom('git', '&&', '--', '-', '-m', '-am', '--abort', 'HEAD~', 'HEAD@{0}', '@{-1}', '^', '.', '..', '__proto__', 'constructor', 'fire/a', 'main'),
-      fc.constantFrom('add', 'commit', 'switch', 'checkout', 'merge', 'revert', 'reset', 'log', 'diff', 'show', 'branch', 'restore', 'rm', 'clean', 'push'),
+      fc.constantFrom('add', 'commit', 'switch', 'checkout', 'merge', 'revert', 'reset', 'log', 'diff', 'show', 'branch', 'restore', 'rm', 'clean', 'push', 'stash', 'pop', 'stash@{0}'),
     );
     await fc.assert(
       fc.property(fc.array(word, { maxLength: 7 }), (words) => {
@@ -87,7 +84,7 @@ describe('the engine', () => {
   });
 
   test('gives back the same repository when a command only looks', async () => {
-    const look = fc.constantFrom('status', 'log --oneline', 'log --all --graph', 'diff', 'diff --staged', 'show', 'show HEAD~1', 'branch', 'reflog', 'clean -n', 'init', 'log nope', 'diff main');
+    const look = fc.constantFrom('status', 'log --oneline', 'log --all --graph', 'diff', 'diff --staged', 'show', 'show HEAD~1', 'branch', 'reflog', 'stash list', 'clean -n', 'init', 'log nope', 'diff main');
     await fc.assert(
       fc.property(script, look, (steps, line) => {
         let last = fresh();
