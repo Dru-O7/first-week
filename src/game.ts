@@ -1,10 +1,10 @@
-import { folderChanges, get, run, stagedChanges } from './git/index';
+import { NOT_HERE, closeList, commitById, folderChanges, get, historyOf, lastCommit, refuse, run, split, stagedChanges } from './git/index';
 import type { Repo, Result } from './git/index';
 import { isAct, perform } from './github/site';
 import type { Act } from './github/site';
-import { keepLine, wayTo } from './plan';
-import { DAYS, FIRST_HINT, PRACTICE, SKILLS, begin, clicksOf, isTaskId, isTyped, namesFor, skillIn, taskFor } from './tasks';
-import type { Day, Keep, Mood, Skill, Step, Task, TaskId, Who } from './tasks';
+import { keepLine, keyOf, wayTo } from './plan';
+import { DAYS, FIRST_HINT, LAUNCH, PRACTICE, SKILLS, begin, clicksOf, isList, isTaskId, isTyped, namesFor, skillIn, taskFor } from './tasks';
+import type { Day, Keep, List, Mood, Skill, Step, Task, TaskId, Who } from './tasks';
 
 // The whole game as plain data and pure functions. The screen only shows it and passes on what the player types.
 
@@ -52,8 +52,10 @@ export interface Game {
 const knownOf = (game: Game, skill: Skill): Known => game.skills[skill] ?? { shaky: 0, alone: 0 };
 export const dayOf = (game: Game): Day => DAYS[game.day] ?? (DAYS[0] as Day);
 export const isLastDay = (game: Game): boolean => game.day === DAYS.length - 1;
-/** The app is out, and the player has done every day. */
-export const isLaunched = (game: Game): boolean => isLastDay(game) && game.screen === 'day-done';
+/** How many days are behind the player for good. */
+export const daysDone = (game: Game): number => (game.screen === 'day-done' ? game.day + 1 : game.day);
+/** The app goes live at the end of this day. */
+export const isLaunchDay = (game: Game): boolean => game.day === LAUNCH;
 
 /** Practice tasks take other names from the lists, so they never use the same files as the day's own tasks. */
 const placeOf = (game: Game): number => (PRACTICE.includes(game.task) ? 2 * dayOf(game).steps.slice(0, game.step + 1).filter((step) => step === 'practice').length : 0);
@@ -64,11 +66,10 @@ const taughtToday = (game: Game): readonly Skill[] => taught(dayOf(game).steps.s
 /** What the player has met so far, in the order it was taught. */
 export const known = (game: Game): readonly Skill[] => [...DAYS.slice(0, game.day).flatMap(({ steps }) => taught(steps)), ...taughtToday(game)];
 
-/** What the cheat sheet shows. A command that's still being taught stays out until its task is solved. */
-export function learned(game: Game, everything = false): readonly Skill[] {
-  if (everything) return SKILLS;
+/** What the cheat sheet shows. A command that's still being taught stays out until its task is solved, unless its day was finished before. */
+export function learned(game: Game, finished = 0): readonly Skill[] {
   const now = ['solved', 'day-done'].includes(game.screen) ? undefined : taskOf(game).teaches;
-  const before = known(game).filter((skill) => skill !== now);
+  const before = [...known(game).filter((skill) => skill !== now), ...DAYS.slice(0, finished).flatMap(({ steps }) => taught(steps))];
   return SKILLS.filter((skill) => before.includes(skill) || (game.skills[skill]?.alone ?? 0) > 0);
 }
 
@@ -109,6 +110,11 @@ export function newGame(): Game {
 export const startDay = (game: Game, day = game.day): Game => enter({ ...game, day, patience: PATIENCE }, 0);
 /** The first time, some days have something to explain before they start. */
 export const openDay = (game: Game, day: number): Game => ({ ...startDay(game, day), screen: DAYS[day]?.intro === undefined ? 'task' : 'day-intro' });
+/** Starts later than Day 1. The commands of the days before count as known, so they don't come up for practice first. */
+export function skipTo(game: Game, day: number): Game {
+  const skills = Object.fromEntries(DAYS.slice(0, day).flatMap(({ steps }) => taught(steps)).map((skill) => [skill, { shaky: 0, alone: 1 }]));
+  return openDay({ ...game, skills: { ...skills, ...game.skills } }, day);
+}
 /** The same day with other files and messages. What the player finds hard is remembered. */
 export const restartDay = (game: Game, day = game.day): Game => startDay({ ...game, turn: game.turn + 1 }, day);
 export const nextTask = (game: Game): Game => (game.screen === 'solved' ? enter(game, game.step + 1) : game);
@@ -127,6 +133,7 @@ export function hint(game: Game): Game {
   if (game.hints === 0 && skill) return { ...game, hints: 1, said: priya('calm', FIRST_HINT[skill]) };
   const stumbled = taskOf(game).teaches ? game.stumbled : stumble(game, skill);
   if (typeof step === 'object' && isAct(step)) return { ...game, hints: 2, stumbled, said: priya('happy', clicksOf(step)) };
+  if (isList(step)) return { ...game, hints: 2, stumbled, said: priya('happy', step.list.includes('squash') ? `Tap \`pick\` to change it to \`squash\`${step.list.filter((word) => word === 'squash').length > 1 ? ' everywhere except in the first line' : ' in the last line'}. Then save and close the list.` : 'Save and close the list as it is.') };
   if (typeof step === 'object') return { ...game, hints: 2, stumbled, said: priya('happy', `Tap "${get({ ...game.repo.merging?.files[step.file] }, step.keep)?.trim() ?? ''}".`) };
   return { ...game, hints: 2, stumbled, said: priya('happy', 'Here is the whole command.', step) };
 }
@@ -141,6 +148,19 @@ function guided(game: Game, task: Task): Game {
 export function keep(game: Game, choice: Keep): Game {
   if (game.screen !== 'task' || !game.repo.merging) return game;
   return guided({ ...game, repo: keepLine(game.repo, choice), hints: 0, said: null }, taskOf(game));
+}
+
+/** Saves and closes the list of commits in the editor. This is free too, like every tap. */
+export function edit(game: Game, { list }: List): Game {
+  if (game.screen !== 'task' || !game.repo.list) return game;
+  const task = taskOf(game);
+  const { repo, output, kind, help } = closeList(game.repo, list);
+  const next: Game = { ...game, repo, beat: game.beat + 1, hints: 0, said: null, shown: { line: game.shown?.line ?? 'git rebase -i', output, kind, command: 'rebase' } };
+  if (help) return { ...next, said: priya('calm', help.say) };
+  if (task.done(repo, null)) return solve(next, task);
+  if (wayTo(task, repo) === null) return { ...next, repo: begin(task.start), said: priya('calm', "That isn't what we need. I put the commits back, so try again.") };
+  if (!list.includes('squash')) return { ...next, said: priya('calm', 'Nothing changed, because every line still says `pick`.') };
+  return guided(next, task);
 }
 
 /** Does something on the GitHub page. Clicks never cost anything, and one that would ruin the task is taken back. */
@@ -159,6 +179,19 @@ export function click(game: Game, act: Act): Game {
 /** Says in one sentence what a command that didn't help has done. */
 function whyNot(task: Task, before: Repo, after: Repo, command: string | null): string {
   if (task.look) return "That's a real command, but this time we only need a look.";
+  const lost = (before.loose === null ? historyOf(before, lastCommit(before)?.id).size : 0) - historyOf(after, lastCommit(after)?.id).size;
+  if (command === 'bisect' && before.bisect && task.app) return get(before.folder, task.app.file) === task.app.good ? 'The app works here, so that sent the search the wrong way.' : 'The app is broken here, so that sent the search the wrong way.';
+  if (command === 'bisect') return "That search can't find it.";
+  if (command === 'reset' && lost > 0) return lost === 1 ? 'That took away a commit, but not the way we need it.' : 'That went back too far.';
+  if (command === 'reset') return 'That moved us to the wrong place.';
+  if (command === 'revert') return "That undid a commit we want to keep.";
+  if (command === 'cherry-pick') return `That copied "${titleOfLast(after)}", and we don't want that one.`;
+  if (command === 'rebase') return 'That moved the commits, but not to where we need them.';
+  if (command === 'stash') return after.stash.length > before.stash.length ? 'That put away something we need right now.' : after.stash.length < before.stash.length ? "That's back in your folder, and we don't need it yet." : 'There was nothing to put aside.';
+  if (command === 'tag') return 'That name is on the wrong commit, or it is the wrong name.';
+  if (command === 'branch-delete') return 'We still need that branch.';
+  if (command === 'fetch') return 'There was nothing new that we need.';
+  if (command === 'commit' && lost === 0 && lastCommit(before)) return 'That changed the last commit, but not the way we need it.';
   if (command === 'init') return 'Git was already watching this folder.';
   if (command === 'remote') return 'GitHub has no repository at that address.';
   if (command === 'push') return JSON.stringify(before.online) === JSON.stringify(after.online) ? 'GitHub already has all of that.' : `That sent something else than we need.`;
@@ -185,11 +218,26 @@ function whyNot(task: Task, before: Repo, after: Repo, command: string | null): 
   return undone.length > 0 ? `That threw away the changes in ${code(undone)}.` : "That didn't get us closer.";
 }
 
+const titleOfLast = (repo: Repo): string => (commitById(repo, lastCommit(repo)?.id)?.message ?? '').split('\n')[0] ?? '';
+
+/** What the commands of the later days look like. Before their day, Git says that nobody needs them yet. */
+const LATER: readonly (readonly [RegExp, number])[] = [
+  [/^(stash|revert|reset)\b|^commit .*--amend/, 3],
+  [/^(show|fetch|tag)\b|^diff .*--(staged|cached)|^log .*--graph|^branch (-d|--delete)|^merge origin/, 4],
+  [/^(rebase|cherry-pick)\b|^push .*--force/, 5],
+  [/^(blame|reflog|bisect)\b|^reset .*--hard/, 6],
+];
+function tooEarly(day: number, line: string): boolean {
+  const { words } = split(line);
+  const typed = words.filter((word) => !word.includes(' ')).slice(1).join(' ');
+  return words[0] === 'git' && LATER.some(([look, from]) => day < from && look.test(typed));
+}
+
 export function type(game: Game, line: string): Game {
   if (game.screen !== 'task' || line.trim() === '') return game;
   const task = taskOf(game);
   const before = game.repo;
-  const result = run(before, line);
+  const result = tooEarly(game.day, line) && before.started ? refuse(before, null, [], NOT_HERE) : run(before, line);
   const { repo, command, kind, output, help } = result;
   const shown: Shown = { line: line.trim(), output, kind, command };
   const base: Game = { ...game, repo, shown, beat: game.beat + 1, said: null };
@@ -199,7 +247,13 @@ export function type(game: Game, line: string): Game {
 
   const [was, now] = [wayTo(task, before), wayTo(task, repo)];
   const stuck = now === null;
-  const wasted = stuck || task.look !== undefined || now.length > (was?.length ?? 0) || JSON.stringify(before) === JSON.stringify(repo);
+  const same = keyOf(before) === keyOf(repo);
+  // A search that waits for its second commit is on its way.
+  const started = repo.bisect !== null && repo.loose === null && !same;
+  const wasted = stuck || task.look !== undefined || (now.length > (was?.length ?? 0) && !started) || same;
+  // Another message for the last commit that still isn't the right one. A typo there costs nothing.
+  const reworded = command === 'commit' && historyOf(before, lastCommit(before)?.id).size === historyOf(repo, lastCommit(repo)?.id).size && now?.length === was?.length;
+  if (!wasted && reworded) return { ...base, hints: 0, said: priya('calm', whyNot(task, before, repo, command)) };
   if (!wasted) return guided({ ...base, hints: 0 }, task);
   const settled: Game = { ...base, repo: stuck ? begin(task.start) : repo, hints: 0 };
   const why = whyNot(task, before, repo, command);
@@ -240,7 +294,17 @@ function isRepo(value: unknown): boolean {
   if (!isRecord(value) || !isMerging(value['merging']) || typeof value['started'] !== 'boolean' || typeof value['head'] !== 'string') return false;
   if (!isText(value['folder']) || !isText(value['staged']) || !isText(value['branches']) || !Array.isArray(value['commits'])) return false;
   if (!isOnline(value['online']) || (value['origin'] !== null && typeof value['origin'] !== 'string') || !isText(value['tracking']) || !Array.isArray(value['upstream'])) return false;
-  return areCommits(value['commits']);
+  return isLater(value) && areCommits(value['commits']);
+}
+
+/** The parts that Days 4 to 7 added. */
+function isLater({ tags, stash, reflog, list, bisect, loose, found }: Record<string, unknown>): boolean {
+  const texts = (value: unknown): boolean => Array.isArray(value) && value.every((one) => typeof one === 'string');
+  const maybe = (value: unknown): boolean => value === null || typeof value === 'string';
+  if (!isText(tags) || !maybe(loose) || !maybe(found) || !Array.isArray(stash) || !Array.isArray(reflog) || !reflog.every(isText)) return false;
+  if (!stash.every((one) => isRecord(one) && typeof one['id'] === 'string' && typeof one['title'] === 'string' && isText(one['base']) && isText(one['folder']) && isText(one['staged']))) return false;
+  if (list !== null && !(isRecord(list) && typeof list['onto'] === 'string' && typeof list['name'] === 'string' && texts(list['commits']))) return false;
+  return bisect === null || (isRecord(bisect) && maybe(bisect['bad']) && texts(bisect['good']));
 }
 
 const areCommits = (value: readonly unknown[]): boolean => value.every((commit) => isRecord(commit) && isText(commit['files']) && Array.isArray(commit['parents']) && ['id', 'message', 'date', 'branch'].every((key) => typeof commit[key] === 'string'));
@@ -257,6 +321,8 @@ export const save = (game: Game): string => JSON.stringify({ ...game, said: null
 function older(value: unknown): unknown {
   // Before Day 3 there was no GitHub yet.
   if (isRecord(value) && isRecord(value['repo']) && value['repo']['online'] === undefined) return older({ ...value, repo: { ...value['repo'], origin: null, tracking: {}, upstream: [], online: {} } });
+  // Before Day 4 there was nothing to put aside, tag or search.
+  if (isRecord(value) && isRecord(value['repo']) && value['repo']['reflog'] === undefined) return older({ ...value, repo: { ...value['repo'], tags: {}, stash: [], reflog: [], list: null, bisect: null, loose: null, found: null } });
   if (!isRecord(value) || value['day'] !== undefined || value['version'] !== 1) return value;
   if (value['screen'] !== 'finished' || !isRecord(value['skills']) || !isCount(value['turn'], 1e6)) return null;
   return enter({ ...newGame(), turn: value['turn'] as number, skills: value['skills'] as Game['skills'], patience: PATIENCE }, 7);

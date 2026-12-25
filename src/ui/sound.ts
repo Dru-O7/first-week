@@ -1,4 +1,4 @@
-import { isLaunched } from '../game';
+import { isLastDay, isLaunchDay } from '../game';
 import type { Game } from '../game';
 
 export type Sound = 'move' | 'oops' | 'solved' | 'cup' | 'home' | 'day' | 'launch';
@@ -8,7 +8,7 @@ export function soundFor(before: Game, after: Game): Sound | null {
   if (after.screen !== before.screen) {
     if (after.screen === 'solved') return 'solved';
     if (after.screen === 'sent-home') return 'home';
-    if (after.screen === 'day-done') return isLaunched(after) ? 'launch' : 'day';
+    if (after.screen === 'day-done') return isLaunchDay(after) || isLastDay(after) ? 'launch' : 'day';
     return null;
   }
   if (after.screen !== 'task') return null;

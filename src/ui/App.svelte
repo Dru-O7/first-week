@@ -1,17 +1,19 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { click, dayOf, hint, isLastDay, isLaunched, keep, learned, load, newGame, nextStep, nextTask, offered, openDay, restartDay, save, startDay, taskOf, type as typeLine } from '../game';
+  import { click, dayOf, daysDone, edit, hint, isLastDay, isLaunchDay, keep, learned, load, newGame, nextStep, nextTask, offered, openDay, restartDay, save, skipTo, startDay, taskOf, type as typeLine } from '../game';
   import type { Game } from '../game';
   import { isAct } from '../github/site';
   import type { Act } from '../github/site';
   import { loadSettings } from '../settings';
   import type { Settings } from '../settings';
+  import { LAUNCH, LEVELS } from '../tasks';
   import Boxes from './Boxes.svelte';
   import Chat from './Chat.svelte';
   import CheatSheet from './CheatSheet.svelte';
   import Checklist from './Checklist.svelte';
   import CommandBar from './CommandBar.svelte';
   import Cups from './Cups.svelte';
+  import Editor from './Editor.svelte';
   import Face from './Face.svelte';
   import Launch from './Launch.svelte';
   import Output from './Output.svelte';
@@ -40,8 +42,9 @@
   let game = $state.raw(load(read(KEY)));
   let settings = $state.raw<Settings>(loadSettings(read(SETTINGS)));
   let open = $state<'sheet' | 'checklist' | null>(null);
-  /** Stays true when the player starts over, so the whole cheat sheet and the checklist stay within reach. */
-  const launched = $derived(settings.launched || isLaunched(game));
+  /** Stays the same when the player starts over, so the cheat sheet and the checklist stay within reach. */
+  const days = $derived(Math.max(settings.days, daysDone(game)));
+  const launched = $derived(days > LAUNCH);
   let bar = $state<CommandBar>();
   let go = $state<HTMLButtonElement>();
   const day = $derived(dayOf(game));
@@ -63,7 +66,7 @@
     if (sound && settings.sound) play(sound);
     game = next;
     write(KEY, save(next));
-    if (isLaunched(next)) set({ launched: true });
+    if (daysDone(next) > settings.days) set({ days: daysDone(next) });
   }
   function set(some: Partial<Settings>): void {
     settings = { ...settings, ...some };
@@ -97,7 +100,7 @@
 {#snippet tools()}<Tools sound={settings.sound} onsound={toggleSound} onsheet={() => (open = 'sheet')} />{/snippet}
 
 {#if open === 'sheet'}
-  <CheatSheet skills={learned(game, launched)} onclose={() => (open = null)} onlist={launched ? () => (open = 'checklist') : null} />
+  <CheatSheet skills={learned(game, days)} onclose={() => (open = null)} onlist={launched ? () => (open = 'checklist') : null} />
 {:else if open === 'checklist'}
   <Checklist ticks={settings.ticks} ontick={(step, done) => set({ ticks: done ? [...settings.ticks, step] : settings.ticks.filter((one) => one !== step) })} onclose={() => (open = null)} />
 {/if}
@@ -116,14 +119,14 @@
     {#if onPage}
       <Page repo={game.repo} ideas={task.solution} {lead} {solved} onact={act} onclose={() => (onPage = false)} onhint={() => change(hint(game))} onpaste={(text) => void toCommand((to) => to.paste(text))} />
     {:else}
-      <Boxes repo={game.repo} looked={game.shown?.command === 'status'} beat={game.beat} {github} beckon={lead !== null} onkeep={(choice) => change(keep(game, choice))} onopen={() => (onPage = true)} onpaste={(text) => bar?.paste(text)} />
-      <Output shown={game.shown} {github} {solved} onhint={() => change(hint(game))} />
+      <Boxes repo={game.repo} app={task.app} day={game.day} looked={game.shown?.command === 'status'} beat={game.beat} beckon={lead !== null} onkeep={(choice) => change(keep(game, choice))} onopen={() => (onPage = true)} onpaste={(text) => bar?.paste(text)} />
+      <Output shown={game.shown} {github} {solved} editing={game.repo.list !== null} onhint={() => change(hint(game))} />
     {/if}
     {#if solved}
-      <div class="next"><button type="button" class="main" bind:this={go} onclick={() => change(nextTask(game))}>{game.step + 1 < day.steps.length ? 'Next task' : isLastDay(game) ? 'Launch the app' : 'Finish'}</button></div>
+      <div class="next"><button type="button" class="main" bind:this={go} onclick={() => change(nextTask(game))}>{game.step + 1 < day.steps.length ? 'Next task' : isLaunchDay(game) ? 'Launch the app' : 'Finish'}</button></div>
     {:else}
       {#key `${game.day}-${game.turn}-${game.step}`}
-        <div hidden={onPage}><CommandBar bind:this={bar} repo={game.repo} commands={offered(game)} note={task.note ?? 'Save my work'} branch={task.branch ?? null} onrun={(line) => change(typeLine(game, line))} /></div>
+        <div hidden={onPage}>{#if game.repo.list}<Editor repo={game.repo} onclose={(list) => change(edit(game, { list }))} />{:else}<CommandBar bind:this={bar} repo={game.repo} commands={offered(game)} note={task.note ?? 'Save my work'} branch={task.branch ?? null} tag={task.tag ?? null} onrun={(line) => change(typeLine(game, line))} />{/if}</div>
       {/key}
     {/if}
   </main>
@@ -135,11 +138,15 @@
       <h1>First Week</h1>
       <p>You're the new hire at a tiny startup. Our app reminds people to water their plants.</p>
       <button type="button" class="main" bind:this={go} onclick={() => change(startDay(game))}>Start Day 1</button>
+      <div class="levels">
+        <h2>Already know some Git?</h2>
+        {#each LEVELS.slice(1) as { day: from, who } (from)}<button type="button" onclick={() => change(skipTo(game, from))}>{who} <span>Start at Day {from + 1}</span></button>{/each}
+      </div>
       <a href="./commands.html">Git commands in pictures</a>
     {:else if game.screen === 'day-intro'}
       <Face who="priya" mood="happy" size={110} />
       <h1>{day.name}: {day.about}</h1>
-      <p>{day.intro}</p>
+      <p><Rich text={day.intro ?? ''} /></p>
       <button type="button" class="main" bind:this={go} onclick={() => change({ ...game, screen: 'task' })}>Start {day.name}</button>
     {:else if game.screen === 'sent-home'}
       <Face who="maya" mood="worried" size={110} />
@@ -147,10 +154,20 @@
       <p>"I need sleep, and so do you. Let's try this day again tomorrow."</p>
       <button type="button" class="main" bind:this={go} onclick={() => change(restartDay(game))}>Start {day.name} again</button>
     {:else if isLastDay(game)}
+      <Launch crown />
+      <h1>You're Head of Git!</h1>
+      <p>"There's no raise, but the office plant is yours now. Whatever breaks, we call you!"</p>
+      <button type="button" class="main" bind:this={go} onclick={() => (open = 'checklist')}>Now do it for real</button>
+      <div class="again">
+        <button type="button" onclick={() => change(restartDay(game))}>Play {day.name} again</button>
+        <button type="button" onclick={() => change({ ...restartDay(game, 0), skills: newGame().skills })}>Start over from Day 1</button>
+      </div>
+    {:else if isLaunchDay(game)}
       <Launch />
       <h1>We launched!</h1>
       <p>"The app is live, and the plants are thrilled. The job is yours for good!"</p>
       <button type="button" class="main" bind:this={go} onclick={() => (open = 'checklist')}>Now do it for real</button>
+      <button type="button" class="on" onclick={() => change(openDay(game, game.day + 1))}>Learn more on Day {game.day + 2}</button>
       <div class="again">
         <button type="button" onclick={() => change(restartDay(game))}>Play {day.name} again</button>
         <button type="button" onclick={() => change({ ...restartDay(game, 0), skills: newGame().skills })}>Start over from Day 1</button>
@@ -246,6 +263,32 @@
     justify-content: center;
     gap: 10px;
   }
+  .levels {
+    display: grid;
+    gap: 8px;
+    margin-top: 6px;
+  }
+  .levels h2 {
+    color: var(--soft);
+    font-size: 17px;
+    font-weight: 600;
+  }
+  .card .levels button {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 18px;
+    min-height: 48px;
+    padding: 0 16px;
+    font-size: 17px;
+    font-weight: 600;
+  }
+  .levels span {
+    color: var(--soft);
+    font-size: 15px;
+    font-weight: 400;
+  }
   .card .again button {
     min-height: 48px;
     padding: 0 16px;
@@ -296,6 +339,13 @@
     .corner {
       top: 5px;
       right: 10px;
+    }
+    .card .levels button {
+      padding: 0 12px;
+      font-size: 15.5px;
+    }
+    .levels span {
+      font-size: 14px;
     }
     .card .again button {
       padding: 0 10px;

@@ -15,8 +15,12 @@ Only need to look something up? **[See Git commands in pictures](https://dru-o7.
 | 1. Save your work | Save, look back and undo mistakes | `init`, `status`, `add`, `commit`, `diff`, `log`, `restore` |
 | 2. Try things safely | Work on a branch, merge it and settle a conflict | `switch`, `merge` |
 | 3. Work with the team | Share your work and get it reviewed | `remote`, `push`, `pull`, `clone`, pull requests, issues |
+| 4. Fix your mistakes | Change a commit, put work aside and undo safely | `commit --amend`, `stash`, `revert`, `reset --soft` |
+| 5. Keep it tidy | Look before you save or pull, clean up and name a version | `diff --staged`, `log --graph`, `show`, `fetch`, `branch -d`, `tag` |
+| 6. Rewrite history | Move, copy and join commits on your own branch | `rebase`, `push --force-with-lease`, `cherry-pick`, `rebase -i` |
+| 7. Save the day | Find out who broke what, and bring back lost work | `blame`, `reset --hard`, `reflog`, `bisect` |
 
-After Day 3 comes a checklist for your own first project, with commands to copy.
+The app launches after Day 3, and you get a checklist for your own first project, with commands to copy. Days 4 to 7 are for going further. If you know some Git already, you can start at Day 4 or Day 6.
 
 ## How it plays
 
@@ -56,7 +60,8 @@ The game must never teach something false. That's why the tests run every task's
 |---|---|
 | `src/git/` | The pretend Git, made of pure functions |
 | `src/github/` | The practice GitHub: repositories, issues and pull requests |
-| `src/tasks.ts` | Every task: who asks, the goal, the start, the solution and the replies |
+| `src/tasks.ts` | The days, and the tasks of Days 1 to 3: who asks, the goal, the start, the solution and the replies |
+| `src/later-tasks.ts` | The tasks of Days 4 to 7 |
 | `src/sheet.ts` | The cheat sheet and the checklist |
 | `src/guide/` | The page with commands in pictures. The commands are in `commands.ts` |
 | `src/plan.ts` | Finds the shortest way to a goal, for hints and patience |

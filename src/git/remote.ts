@@ -1,9 +1,9 @@
 import { siteAt } from '../github/site';
 import type { Site } from '../github/site';
 import { forward } from './branches';
-import { historyOf, lastCommit, tipOf } from './repo';
+import { historyOf, lastCommit, noted, tipOf } from './repo';
 import type { Commit, Repo } from './repo';
-import { NOT_HERE, done, refuse } from './result';
+import { NOT_HERE, beyond, done, refuse } from './result';
 import type { Help, Result, Runner } from './result';
 
 // The commands that talk to GitHub.
@@ -54,7 +54,10 @@ export const remote: Runner = (repo, words) => {
 
 const notFound = (repo: Repo, command: string, url: string): Result => refuse(repo, command, ['remote: Repository not found.', `fatal: repository '${url}/' not found`], { say: "GitHub has no repository at that address. Check it on the page." });
 
-export const push: Runner = (repo, words) => {
+export const push: Runner = (repo, typed) => {
+  const lease = typed.includes('--force-with-lease');
+  const words = typed.filter((word) => word !== '--force-with-lease');
+  if (words.includes('--force') || words.includes('-f')) return refuse(repo, 'push', [], { say: '`--force` never checks if somebody else pushed. `--force-with-lease` does.', fix: ['git push --force-with-lease', ...words.filter((word) => word !== '--force' && word !== '-f')].join(' ') });
   const flags = words.filter((word) => word.startsWith('-'));
   const [to, branch, extra] = words.filter((word) => !word.startsWith('-'));
   const { head, origin } = repo;
@@ -67,6 +70,7 @@ export const push: Runner = (repo, words) => {
   const name = branch ?? head;
   const mine = tipOf(repo, name);
   if (!mine) {
+    if (Object.hasOwn(repo.tags, name)) return beyond(repo, 'push', NOT_HERE.say);
     const near = name === head ? { say: "There's nothing to send yet. Make a commit first." } : { say: `There's no branch called \`${name}\` here.`, fix: `git push -u origin ${head}` };
     return refuse(repo, 'push', [`error: src refspec ${name} does not match any`, `error: failed to push some refs to '${origin ?? 'origin'}'`], near);
   }
@@ -76,20 +80,22 @@ export const push: Runner = (repo, words) => {
 
   const theirs = Object.hasOwn(site.branches, name) ? site.branches[name] : undefined;
   const history = historyOf(repo, mine.id);
-  if (theirs !== undefined && !history.has(theirs)) {
+  const rewritten = theirs !== undefined && !history.has(theirs);
+  if (rewritten && lease && repo.tracking[name] !== theirs) return refuse(repo, 'push', [`To ${origin}`, ` ! [rejected]        ${name} -> ${name} (stale info)`, `error: failed to push some refs to '${origin}'`], { say: 'Somebody else pushed to this branch, so Git stops here. That is what the lease is for.' });
+  if (rewritten && !lease) {
     const seen = repo.commits.some(({ id }) => id === theirs);
-    return refuse(repo, 'push', [`To ${origin}`, ` ! [rejected]        ${name} -> ${name} (${seen ? 'non-fast-forward' : 'fetch first'})`, `error: failed to push some refs to '${origin}'`], { say: "GitHub has commits that you don't have yet. Get them first.", fix: 'git pull' });
+    return refuse(repo, 'push', [`To ${origin}`, ` ! [rejected]        ${name} -> ${name} (${seen ? 'non-fast-forward' : 'fetch first'})`, `error: failed to push some refs to '${origin}'`], seen ? { say: 'You changed commits that GitHub already has, so a normal push would mix up both versions.' } : { say: "GitHub has commits that you don't have yet. Get them first.", fix: 'git pull' });
   }
   const linked = flags.length > 0 ? [`branch '${name}' set up to track 'origin/${name}'.`] : [];
   const next: Repo = { ...(flags.length > 0 ? track(repo, name) : repo), tracking: { ...repo.tracking, [name]: mine.id } };
   if (theirs === mine.id) return done(next, 'push', ['Everything up-to-date', ...linked]);
   const sent: Site = { ...site, commits: collect(site.commits, repo.commits, mine.id, history), branches: { ...site.branches, [name]: mine.id } };
-  const row = theirs === undefined ? ` * [new branch]      ${name} -> ${name}` : `   ${short(theirs)}..${short(mine.id)}  ${name} -> ${name}`;
+  const row = rewritten ? ` + ${short(theirs)}...${short(mine.id)} ${name} -> ${name} (forced update)` : theirs === undefined ? ` * [new branch]      ${name} -> ${name}` : `   ${short(theirs)}..${short(mine.id)}  ${name} -> ${name}`;
   return done({ ...next, online: { ...repo.online, [key]: sent } }, 'push', [`To ${origin}`, row, ...linked]);
 };
 
 /** Brings the commits of some branches here, without touching the folder. */
-function fetch(repo: Repo, site: Site, names: readonly string[], origin: string, asked: string | undefined): { repo: Repo; output: readonly string[] } {
+function bring(repo: Repo, site: Site, names: readonly string[], origin: string, asked: string | undefined): { repo: Repo; output: readonly string[] } {
   const news = names.filter((name) => repo.tracking[name] !== site.branches[name]).sort();
   const wide = Math.max(10, ...news.map((name) => name.length), asked?.length ?? 0);
   let { commits } = repo;
@@ -105,6 +111,18 @@ function fetch(repo: Repo, site: Site, names: readonly string[], origin: string,
   };
 }
 
+export const fetch: Runner = (repo, words) => {
+  const [from, extra] = words;
+  const { origin } = repo;
+  if (from?.startsWith('-') || extra !== undefined) return refuse(repo, 'fetch', [], NOT_HERE);
+  if (origin === null) return from === undefined ? beyond(repo, 'fetch', CONNECT.say) : refuse(repo, 'fetch', [`fatal: '${from}' does not appear to be a git repository`], CONNECT);
+  if (from !== undefined && from !== 'origin') return refuse(repo, 'fetch', [`fatal: '${from}' does not appear to be a git repository`], { say: 'GitHub is called `origin` here.', fix: 'git fetch' });
+  const site = siteAt(repo.online, origin)?.[1];
+  if (!site) return notFound(repo, 'fetch', origin);
+  const got = bring(repo, site, Object.keys(site.branches), origin, undefined);
+  return done(got.repo, 'fetch', got.output);
+};
+
 export const pull: Runner = (repo, words) => {
   const [from, branch, extra] = words;
   const { head, origin, merging } = repo;
@@ -117,7 +135,7 @@ export const pull: Runner = (repo, words) => {
   if (!site) return notFound(repo, 'pull', origin);
   if (branch !== undefined && !Object.hasOwn(site.branches, branch)) return refuse(repo, 'pull', [`fatal: couldn't find remote ref ${branch}`], { say: `GitHub has no branch called \`${branch}\`.` });
 
-  const got = fetch(repo, site, branch === undefined ? Object.keys(site.branches) : [branch], origin, branch);
+  const got = bring(repo, site, branch === undefined ? Object.keys(site.branches) : [branch], origin, branch);
   if (branch === undefined && !repo.upstream.includes(head)) {
     const why = from === undefined ? lost : "You asked to pull from the remote 'origin', but did not specify";
     return refuse(got.repo, 'pull', [...got.output, why], Object.hasOwn(site.branches, 'main') ? { say: `GitHub doesn't know \`${head}\` yet, so there's nothing to get for it.` } : { say: 'GitHub has no commits yet. Send yours first.', fix: `git push -u origin ${head}` });
@@ -127,7 +145,7 @@ export const pull: Runner = (repo, words) => {
   if (!theirs || !mine) return refuse(repo, 'pull', [], NOT_HERE);
   if (historyOf(got.repo, mine.id).has(theirs.id)) return done(got.repo, 'pull', [...got.output, 'Already up to date.']);
   if (!historyOf(got.repo, theirs.id).has(mine.id)) return refuse(got.repo, 'pull', [...got.output, 'fatal: Need to specify how to reconcile divergent branches.'], { say: 'You and GitHub both have new commits, so Git stops here.' });
-  const moved = forward(got.repo, 'pull', mine, theirs);
+  const moved = forward(got.repo, 'pull', mine, theirs, ['pull', ...words].join(' '));
   return { ...moved, command: 'pull', output: [...got.output, ...moved.output] };
 };
 
@@ -141,5 +159,6 @@ export const clone: Runner = (repo, words) => {
   const main = site.branches['main'];
   const files = site.commits.find(({ id }) => id === main)?.files ?? {};
   const output = [`Cloning into '${named ?? site.name}'...`, ...(main === undefined ? ['warning: You appear to have cloned an empty repository.'] : [])];
-  return done({ ...repo, started: true, folder: files, staged: files, commits: site.commits, branches: main === undefined ? {} : { main }, head: 'main', merging: null, origin: url, tracking: site.branches, upstream: ['main'] }, 'clone', output);
+  const copy: Repo = { ...repo, started: true, folder: files, staged: files, commits: site.commits, branches: main === undefined ? {} : { main }, head: 'main', merging: null, origin: url, tracking: site.branches, upstream: ['main'] };
+  return done(noted(copy, `clone: from ${url}`), 'clone', output);
 };

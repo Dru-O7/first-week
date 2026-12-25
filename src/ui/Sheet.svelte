@@ -97,7 +97,7 @@
       position: static;
       background: none;
     }
-    button {
+    header :global(button) {
       display: none;
     }
     :global(main) {

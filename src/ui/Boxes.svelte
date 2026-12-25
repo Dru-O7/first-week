@@ -2,24 +2,32 @@
   import { flip } from 'svelte/animate';
   import { cubicOut } from 'svelte/easing';
   import { crossfade, fade } from 'svelte/transition';
-  import { folderChanges, savedFiles, stagedChanges } from '../git/index';
+  import { changes, folderChanges, get, historyOf, inUse, lastCommit, reachable, savedFiles, stagedChanges } from '../git/index';
   import type { Change, Repo } from '../git/index';
   import { siteAt } from '../github/site';
-  import type { Keep } from '../tasks';
+  import type { Keep, Task } from '../tasks';
   import Clash from './Clash.svelte';
   import Commits from './Commits.svelte';
 
-  let { repo, looked, beat, github, beckon, onkeep, onopen, onpaste }: { repo: Repo; looked: boolean; beat: number; /** From Day 3 on. */ github: boolean; beckon: boolean; onkeep: (choice: Keep) => void; onopen: () => void; onpaste: (text: string) => void } = $props();
+  let { repo, app, looked, beat, day, beckon, onkeep, onopen, onpaste }: { repo: Repo; /** What you see when you try the app, in tasks that search for a mistake. */ app: Task['app']; looked: boolean; beat: number; day: number; beckon: boolean; onkeep: (choice: Keep) => void; onopen: () => void; onpaste: (text: string) => void } = $props();
 
+  /** It opens on Day 3. */
+  const github = $derived(day >= 2);
+  /** From Day 5 on, `origin/main` is something to know. */
+  const far = $derived(day >= 4);
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   const phone = matchMedia('(max-width: 700px)');
+  /** A small laptop, with the browser's own bars taking their share. */
+  const flat = matchMedia('(max-height: 740px)');
   let narrow = $state(phone.matches);
+  let low = $state(flat.matches);
   $effect(() => {
     const follow = (): void => {
       narrow = phone.matches;
+      low = flat.matches;
     };
-    phone.addEventListener('change', follow);
-    return () => phone.removeEventListener('change', follow);
+    for (const query of [phone, flat]) query.addEventListener('change', follow);
+    return () => [phone, flat].forEach((query) => query.removeEventListener('change', follow));
   });
   const time = (ms: number): number => (still.matches ? 1 : ms);
 
@@ -40,9 +48,21 @@
   const staged = $derived(stagedChanges(repo));
   const clashed = $derived(Object.keys(repo.merging?.files ?? {}));
   const quiet = $derived(repo.started ? Object.keys(repo.folder).filter((name) => !loose.some((change) => change.name === name) && !clashed.includes(name)) : []);
+  /** During a search only one file matters. */
+  const others = $derived(app && quiet.includes(app.file) ? quiet.length - 1 : 0);
   /** A file that isn't on this branch lifts out of the folder, so it can be seen to go. */
   const leave = (_node: Element): { duration: number; css: (t: number, u: number) => string } => ({ duration: time(800), css: (t, u) => `opacity:${Math.min(1, t * 2)};transform:translateY(${-u * 14}px);color:var(--folder);font-weight:700` });
   const [url, site] = $derived(siteAt(repo.online, repo.origin) ?? Object.entries(repo.online)[0] ?? []);
+  /** The files that `git stash` put aside. */
+  const aside = $derived(repo.stash.flatMap(({ id, base, folder }) => changes(base, folder).map(({ name }) => ({ key: `${id}-${name}`, name }))));
+  const works = $derived(app !== undefined && get(repo.folder, app.file) === app.good);
+  const kept = $derived(reachable(repo));
+  const seen = $derived(far ? Object.fromEntries(Object.entries(repo.tracking).filter(([name, id]) => repo.branches[name] !== undefined && repo.branches[name] !== id)) : {});
+  const marks = $derived.by(() => {
+    const bad = repo.found ?? repo.bisect?.bad ?? null;
+    const good = (repo.bisect?.good ?? []).flatMap((id) => [...historyOf(repo, id)]);
+    return { ...Object.fromEntries(good.map((id) => [id, 'good' as const])), ...(bad === null ? {} : { [bad]: 'bad' as const }) };
+  });
   const count = $derived(Object.keys(savedFiles(repo)).length);
 </script>
 
@@ -50,7 +70,7 @@
   <span class="sheet" aria-hidden="true"></span><span class="file">{change.name}</span>{#if tag}<span class="tag">{tag}</span>{/if}
 {/snippet}
 
-<div class={['boxes', { four: github }]}>
+<div class={['boxes', { four: github, list: repo.list !== null }]}>
   <section class="folder" aria-labelledby="box-folder">
     <h2 id="box-folder">Your folder</h2>
     <div class="inside">
@@ -64,8 +84,18 @@
       {/if}
       <p class="quiet">
         {#if quiet.length > 0}<span class="hidden">Nothing new in: </span>{/if}
-        {#each quiet as name (name)}<span class="saved" in:fade={{ duration: time(500) }} out:leave>{name}</span>{/each}
+        {#each others > 0 ? quiet.filter((name) => name === app?.file) : quiet as name (name)}<span class="saved" in:fade={{ duration: time(500) }} out:leave>{name}</span>{/each}
+        {#if others > 0}and {others} more{/if}
       </p>
+      {#if app}<p class={['app', { broken: !works }]}><span class="hidden">When you try the app: </span><span class="long">{'The app: '}</span><b>{works ? app.works : app.broken}</b></p>{/if}
+      {#if aside.length > 0}
+        <div class="aside">
+          <span>Put aside</span>
+          <ul>
+            {#each aside as { key, name } (key)}<li class="card" in:receive={{ key: name }} out:send={{ key: name }}><span class="file">{name}</span></li>{/each}
+          </ul>
+        </div>
+      {/if}
     </div>
     <p class={['watch', { on: repo.started }]}><span class="long">{'Git is '}</span>{repo.started ? 'watching' : narrow ? 'no Git yet' : 'not watching'}</p>
   </section>
@@ -88,7 +118,7 @@
       {#if repo.commits.length === 0}
         <p class="empty">Your saves</p>
       {:else}
-        <Commits commits={repo.commits} branches={repo.branches} head={repo.head} most={narrow && github ? 4 : 5} {time} {narrow} />
+        <Commits commits={kept} branches={repo.branches} tags={repo.tags} {seen} head={repo.loose === null ? repo.head : 'HEAD'} at={lastCommit(repo)?.id} {marks} small={day >= 3 && (narrow || low)} most={narrow && github && !app ? 4 : 5} {time} {narrow} />
         <span class="hidden">{count} files saved</span>
       {/if}
     </div>
@@ -102,7 +132,7 @@
       {:else if site === undefined}
         <p class="empty">No repository yet</p>
       {:else}
-        {#if site.commits.length === 0}<p class="empty"><b>{site.name}</b> is empty</p>{:else}<Commits commits={site.commits} branches={site.branches} most={narrow ? 3 : 5} sent {time} {narrow} />{/if}
+        {#if site.commits.length === 0}<p class="empty"><b>{site.name}</b> is empty</p>{:else}<Commits commits={inUse(site.commits, Object.values(site.branches))} branches={site.branches} small={day >= 3 && (narrow || low)} most={narrow ? (app ? 1 : 3) : 5} sent {time} {narrow} />{/if}
         {#if repo.origin === null && url !== undefined}<button type="button" class="address" title="Put this address in the command box" onclick={() => onpaste(url)}>{url}</button>{/if}
       {/if}
     </div>
@@ -119,7 +149,7 @@
     min-height: 236px;
   }
   .four {
-    grid-template-columns: 1.15fr auto 0.9fr auto 1.1fr auto 1.1fr;
+    grid-template-columns: 1.15fr auto 0.8fr auto 1.2fr auto 1.1fr;
   }
   section {
     --bright: var(--folder);
@@ -227,6 +257,11 @@
     position: relative;
     z-index: 1;
   }
+  .four .card {
+    flex-wrap: wrap;
+    gap: 2px 6px;
+    font-size: 16px;
+  }
   .off .card {
     border-color: var(--line);
   }
@@ -265,6 +300,45 @@
   }
   .off .empty {
     color: var(--off);
+  }
+  .app {
+    padding: 4px 10px;
+    border-radius: 10px;
+    background: var(--good-pale);
+    color: var(--good);
+    font-size: 16px;
+    line-height: 1.3;
+  }
+  .app::before {
+    content: '✓ ';
+    font-weight: 700;
+  }
+  .broken {
+    background: var(--bad-pale);
+    color: var(--bad);
+  }
+  .broken::before {
+    content: '✗ ';
+  }
+  /* A drawer below the folder. */
+  .aside {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    margin-top: auto;
+    padding: 6px 8px;
+    border: 2px dashed var(--folder);
+    border-radius: 10px;
+    color: var(--folder);
+    font-size: 15px;
+    font-weight: 700;
+  }
+  .aside .card {
+    padding: 2px 10px;
+    border-style: dashed;
+    color: var(--soft);
+    font-size: 15px;
   }
   .watch {
     padding-top: 8px;
@@ -379,6 +453,18 @@
       font-size: 14px;
       line-height: 1.25;
     }
+    .app {
+      padding: 1px 8px;
+      font-size: 14px;
+    }
+    .aside {
+      padding: 2px 6px;
+      font-size: 13px;
+    }
+    .aside .card {
+      padding: 0 8px;
+      font-size: 14px;
+    }
     .watch {
       grid-column: 1;
       grid-row: 2;
@@ -393,6 +479,13 @@
     }
     .four {
       grid-template-columns: 1fr;
+    }
+    /* The editor needs the room, and nothing happens here until it closes. */
+    .list section:not(.commits) {
+      display: none;
+    }
+    .four .card {
+      font-size: 15px;
     }
     .github.off {
       min-height: 24px;

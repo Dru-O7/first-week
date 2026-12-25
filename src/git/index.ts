@@ -1,6 +1,9 @@
 export { diffLines } from './diff';
-export { emptyFolder, folderChanges, get, historyOf, isOpen, lastCommit, savedFiles, stagedChanges, tipOf, write } from './repo';
-export type { Change, Commit, Files, Merging, Repo } from './repo';
+export { closeList } from './change';
+export type { Word } from './change';
+export { NOT_HERE, refuse } from './result';
+export { changes, commitById, emptyFolder, folderChanges, get, historyOf, inUse, isOpen, lastCommit, reachable, resolve, savedFiles, stagedChanges, tipOf, titleOf, write } from './repo';
+export type { Change, Commit, Files, Merging, Repo, Stash, Trace } from './repo';
 export { COMMANDS, run } from './run';
 export type { Command } from './run';
 export type { Help, Result } from './result';

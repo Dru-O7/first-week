@@ -1,7 +1,8 @@
-import { folderChanges, lastCommit, run, stagedChanges, write } from './git/index';
-import type { Repo, Result } from './git/index';
+import { closeList, commitById, folderChanges, lastCommit, run, stagedChanges, write } from './git/index';
+import type { Commit, Repo, Result } from './git/index';
+import { isList } from './tasks';
 import { isAct, perform, siteAt, waiting } from './github/site';
-import type { Keep, Step, Task } from './tasks';
+import type { Keep, Skill, Step, Task } from './tasks';
 
 // Works out the shortest way to a task's goal from wherever the player is. That's how the game knows whether a
 // command helped, and how hints stay right after a detour.
@@ -17,6 +18,7 @@ export function keepLine(repo: Repo, { file, keep }: Keep): Repo {
 
 export function take(repo: Repo, step: Step): Pick<Result, 'repo' | 'kind' | 'command'> {
   if (typeof step === 'string') return run(repo, step);
+  if (isList(step)) return closeList(repo, step.list);
   const next = isAct(step) ? perform(repo, step) : keepLine(repo, step);
   return { repo: next, kind: next === repo ? 'refused' : 'done', command: null };
 }
@@ -38,11 +40,18 @@ function onlineChoices(task: Task, repo: Repo): readonly Step[] {
 
 function choices(task: Task, repo: Repo): readonly Step[] {
   if (!repo.started) return ['git init', ...task.solution.filter((step) => typeof step === 'string')];
+  if (repo.list) return [...task.solution.filter((step) => isList(step) && step.list.length === repo.list?.commits.length), { list: repo.list.commits.map((_, i) => (i === 0 ? 'pick' : 'squash')) }, { list: repo.list.commits.map(() => 'pick') }];
+  if (repo.bisect) return ['git bisect good', 'git bisect bad', ...(repo.loose === null ? ['git bisect good v1.0'] : []), 'git bisect reset'];
+  const uses = (skill: Skill): boolean => task.uses.includes(skill);
   const loose = folderChanges(repo);
   const others = Object.keys(repo.branches).filter((name) => name !== repo.head);
   const clashed = Object.keys(repo.merging?.files ?? {});
   return [
-    ...task.solution,
+    // The search has to come first. Without it, nobody knows which commit to undo.
+    ...task.solution.filter((step) => !(uses('bisect') && uses('revert') && typeof step === 'string' && step.startsWith('git revert') && !repo.found?.startsWith(step.slice(-7)))),
+    ...(uses('amend') ? [`git commit --amend -m "${task.note ?? 'Save my work'}"`] : []),
+    ...(uses('stash') ? ['git stash'] : []),
+    ...(repo.stash.length > 0 ? ['git stash pop'] : []),
     ...[...loose.map(({ name }) => name), ...(repo.merging?.open ?? [])].map((name) => `git add ${name}`),
     ...(lastCommit(repo) ? stagedChanges(repo).map(({ name }) => `git restore --staged ${name}`) : []),
     ...loose.filter(({ kind }) => kind !== 'new').map(({ name }) => `git restore ${name}`),
@@ -55,7 +64,29 @@ function choices(task: Task, repo: Repo): readonly Step[] {
   ];
 }
 
-const keyOf = (repo: Repo): string => JSON.stringify([repo.started, repo.folder, repo.staged, repo.branches, repo.head, repo.merging?.open, repo.commits.map(({ branch }) => branch), repo.origin, repo.tracking, repo.upstream, Object.values(repo.online).map(({ branches, issues, pulls }) => [branches, issues, pulls])]);
+/** Two commits with the same content and the same past count as the same, whatever their ids are. */
+const kinds = new Map<string, number>();
+const kindOf = new WeakMap<Commit, number>();
+function kind(from: Pick<Repo, 'commits'>, id: string | null | undefined): number {
+  if (id === null || id === undefined) return -1;
+  const commit = commitById(from, id);
+  if (!commit) return -1;
+  const known = kindOf.get(commit);
+  if (known !== undefined) return known;
+  const key = JSON.stringify([commit.parents.map((parent) => kind(from, parent)), commit.message.split('\n')[0], commit.files, commit.branch]);
+  const found = kinds.get(key) ?? kinds.size;
+  kinds.set(key, found);
+  kindOf.set(commit, found);
+  return found;
+}
+const all = (from: Pick<Repo, 'commits'>, refs: Readonly<Record<string, string>>): unknown => Object.keys(refs).sort().map((name) => [name, kind(from, refs[name])]);
+/** What matters about a repository. Two with the same key are as good as equal. */
+export const keyOf = (repo: Repo): string =>
+  JSON.stringify([
+    repo.started, repo.folder, repo.staged, all(repo, repo.branches), repo.head, repo.merging?.open, repo.origin, all(repo, repo.tracking), repo.upstream, all(repo, repo.tags),
+    repo.stash.map(({ folder, staged }) => [folder, staged]), repo.list?.commits.length, repo.bisect && [kind(repo, repo.bisect.bad), repo.bisect.good.map((id) => kind(repo, id))], kind(repo, repo.loose), kind(repo, repo.found),
+    Object.values(repo.online).map((site) => [all(site, site.branches), site.issues, site.pulls]),
+  ]);
 
 /** The steps still needed, or null when the goal is out of reach. */
 export function wayTo(task: Task, from: Repo): readonly Step[] | null {

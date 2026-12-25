@@ -1,22 +1,23 @@
 import { showClash, showDiff } from './diff';
 import { branch, merge, switchTo } from './branches';
-import { folderChanges, get, historyOf, isOpen, lastCommit, put, savedFiles, stagedChanges } from './repo';
-import type { Commit, Files, Repo } from './repo';
-import { NOT_HERE, done, look, noFile, refuse } from './result';
+import { amend, cherryPick, noCommit, rebase, reset, revert, stash } from './change';
+import { bisect, blame, describe, graph, labelOf, reflog, show } from './past';
+import { folderChanges, get, historyOf, isOpen, lastCommit, put, resolve, savedFiles, stagedChanges, titleOf } from './repo';
+import type { Files, Repo } from './repo';
+import { NOT_HERE, beyond, done, look, noFile, refuse } from './result';
 import type { Result, Runner } from './result';
 import { save } from './save';
-import { clone, pull, push, remote } from './remote';
+import { clone, fetch, pull, push, remote } from './remote';
 import { status } from './status';
 import { closest, split } from './words';
 
-export const COMMANDS = ['init', 'status', 'add', 'commit', 'diff', 'log', 'restore', 'switch', 'branch', 'merge', 'remote', 'push', 'pull', 'clone'] as const;
+export const COMMANDS = ['init', 'status', 'add', 'commit', 'diff', 'log', 'restore', 'switch', 'branch', 'merge', 'remote', 'push', 'pull', 'clone', 'stash', 'revert', 'reset', 'show', 'fetch', 'tag', 'rebase', 'cherry-pick', 'blame', 'bisect', 'reflog'] as const;
 export type Command = (typeof COMMANDS)[number];
 const isCommand = (word: string): word is Command => (COMMANDS as readonly string[]).includes(word);
 
 /** Real commands the game doesn't need, so they aren't mistaken for typos. */
 const OTHERS = [
-  'am', 'apply', 'archive', 'bisect', 'blame', 'checkout', 'cherry-pick', 'clean', 'config', 'describe', 'fetch', 'format-patch', 'gc', 'grep',
-  'help', 'mv', 'notes', 'rebase', 'reflog', 'reset', 'revert', 'rm', 'shortlog', 'show', 'stash', 'submodule', 'tag', 'worktree',
+  'am', 'apply', 'archive', 'checkout', 'clean', 'config', 'describe', 'format-patch', 'gc', 'grep', 'help', 'mv', 'notes', 'rm', 'shortlog', 'submodule', 'worktree',
 ];
 
 const RUN: Record<Command, Runner> = {
@@ -27,6 +28,26 @@ const RUN: Record<Command, Runner> = {
   push,
   pull,
   clone,
+  fetch,
+  stash,
+  revert,
+  reset,
+  show,
+  rebase,
+  'cherry-pick': cherryPick,
+  blame,
+  bisect,
+  reflog,
+  tag: (repo, words) => {
+    const [name, at = 'HEAD', extra] = words;
+    if (name === undefined) return look(repo, 'tag', Object.keys(repo.tags).sort());
+    if (name.startsWith('-') || extra !== undefined) return refuse(repo, 'tag', [], NOT_HERE);
+    if (!/^[A-Za-z0-9][\w.-]*$/.test(name) || /\.\.|\.$|\.lock$/.test(name)) return refuse(repo, 'tag', [`fatal: '${name}' is not a valid tag name.`], { say: 'A tag has no spaces or signs. Try something like `v1.0`.' });
+    const commit = resolve(repo, at);
+    if (!commit) return noCommit(repo, 'tag', at, [`fatal: Failed to resolve '${at}' as a valid ref.`]);
+    if (Object.hasOwn(repo.tags, name)) return refuse(repo, 'tag', [`fatal: tag '${name}' already exists`], { say: `There already is a tag called \`${name}\`.` });
+    return done({ ...repo, tags: { ...repo.tags, [name]: commit.id } }, 'tag');
+  },
   init: (repo, words) => {
     if (words.length > 0) return refuse(repo, 'init', [], NOT_HERE);
     return done({ ...repo, started: true }, 'init', [`${repo.started ? 'Reinitialized existing' : 'Initialized empty'} Git repository in ~/project/.git/`]);
@@ -42,6 +63,15 @@ const RUN: Record<Command, Runner> = {
     return done({ ...repo, merging, staged: names.reduce((all, name) => put(all, name, get(repo.folder, name)), repo.staged) }, 'add');
   },
   commit: (repo, words) => {
+    if (words.includes('--amend')) {
+      const rest = words.filter((word) => word !== '--amend');
+      if (rest[0] === '--no-edit' && rest.length === 1) return amend(repo, null);
+      if (rest.length === 0) return beyond(repo, 'commit', 'That opens a text editor. Add `-m` and the new message to skip it.');
+      if (rest[0] !== '-m') return refuse(repo, 'commit', [], NOT_HERE);
+      if (rest[2] !== undefined) return refuse(repo, 'commit', [`error: pathspec '${rest[2]}' did not match any file(s) known to git`], { say: 'Put the whole message in quotes.', fix: `git commit --amend -m "${rest.slice(1).join(' ')}"` });
+      if (rest[1] === undefined || rest[1].trim() === '') return refuse(repo, 'commit', [], { say: 'Put the new message in quotes after `-m`.' });
+      return amend(repo, rest[1].trim());
+    }
     const joined = words[0]?.startsWith('-m') && words[0].length > 2 ? ['-m', words[0].slice(2), ...words.slice(1)] : words;
     const [flag, message, extra] = joined;
     const example = 'git commit -m "Say what you did"';
@@ -60,31 +90,31 @@ const RUN: Record<Command, Runner> = {
     const saved = save(repo, message.trim(), repo.merging?.other);
     return done(saved.repo, 'commit', saved.output);
   },
-  diff: (repo, words) => {
+  diff: (repo, all) => {
+    const picked = all.includes('--staged') || all.includes('--cached');
+    const words = all.filter((word) => word !== '--staged' && word !== '--cached');
     const missing = words.find((name) => get(repo.folder, name) === undefined && get(repo.staged, name) === undefined);
     if (missing?.startsWith('-')) return refuse(repo, 'diff', [], NOT_HERE);
     if (missing !== undefined) return refuse(repo, 'diff', [`fatal: ambiguous argument '${missing}': unknown revision or path not in the working tree.`], noFile(repo, missing, 'git diff'));
+    if (picked) {
+      const from = savedFiles(repo);
+      const open = repo.merging?.open ?? [];
+      const names = [...open, ...stagedChanges(repo).map(({ name }) => name)].filter((name) => words.length === 0 || words.includes(name)).sort();
+      return look(repo, 'diff-staged', names.flatMap((name) => (open.includes(name) ? [`* Unmerged path ${name}`] : showDiff(name, get(from, name), get(repo.staged, name)))));
+    }
     const seen = folderChanges(repo).filter(({ name, kind }) => kind !== 'new' && (words.length === 0 || words.includes(name)));
     const open = (repo.merging?.open ?? []).filter((name) => words.length === 0 || words.includes(name));
     return look(repo, 'diff', [...open.flatMap((name) => showClash(name, repo)), ...seen.flatMap(({ name }) => showDiff(name, get(repo.staged, name) ?? '', get(repo.folder, name)))]);
   },
   log: (repo, words) => {
+    if (words.includes('--graph') && words.includes('--oneline') && words.every((word) => ['--graph', '--oneline', '--all'].includes(word))) return graph(repo, words.includes('--all'));
     if (words.length > 0 && words.join(' ') !== '--oneline') return refuse(repo, 'log', [], NOT_HERE);
     const last = lastCommit(repo);
     if (!last) return refuse(repo, 'log', [`fatal: your current branch '${repo.head}' does not have any commits yet`], { say: "There are no saves to show yet." });
-    const at = (id: string): readonly string[] => [
-      ...Object.keys(repo.tracking).filter((name) => repo.tracking[name] === id).sort().reverse().map((name) => `origin/${name}`),
-      ...Object.keys(repo.branches).filter((name) => repo.branches[name] === id && name !== repo.head).sort().reverse(),
-    ];
-    const label = ({ id }: Commit): string => {
-      const names = [...(id === last.id ? [`HEAD -> ${repo.head}`] : []), ...at(id)];
-      return names.length > 0 ? ` (${names.join(', ')})` : '';
-    };
     const history = historyOf(repo, last.id);
     const newest = repo.commits.filter(({ id }) => history.has(id)).reverse();
-    if (words.length > 0) return look(repo, 'log', newest.map((commit) => `${commit.id.slice(0, 7)}${label(commit)} ${commit.message}`));
-    const both = ({ parents }: Commit): readonly string[] => (parents.length > 1 ? [`Merge: ${parents.map((id) => id.slice(0, 7)).join(' ')}`] : []);
-    return look(repo, 'log', newest.flatMap((commit, i) => [...(i > 0 ? [''] : []), `commit ${commit.id}${label(commit)}`, ...both(commit), `Author: ${authorOf(commit)}`, `Date:   ${commit.date} +0000`, '', `    ${commit.message}`]));
+    if (words.length > 0) return look(repo, 'log', newest.map((commit) => `${commit.id.slice(0, 7)}${labelOf(repo, commit.id)} ${titleOf(commit)}`));
+    return look(repo, 'log', newest.flatMap((commit, i) => [...(i > 0 ? [''] : []), ...describe(repo, commit)]));
   },
   restore: (repo, words) => {
     const unstage = words.includes('--staged');
@@ -95,6 +125,7 @@ const RUN: Record<Command, Runner> = {
     if (unstage && !lastCommit(repo)) return refuse(repo, 'restore', ["fatal: could not resolve 'HEAD'"], { say: 'Git can only do this after the first commit.' });
     const source = unstage ? savedFiles(repo) : repo.staged;
     const known: Files = unstage ? { ...repo.staged, ...source } : source;
+    if (names.includes('.') && Object.keys(known).length === 0) return refuse(repo, 'restore', ["error: pathspec '.' did not match any file(s) known to git"], { say: "Git doesn't track any files yet, so there is nothing to bring back." });
     const missing = names.find((name) => name !== '.' && get(known, name) === undefined);
     if (missing !== undefined) {
       const help = get(repo.folder, missing) === undefined ? noFile(repo, missing, command) : { say: `\`${missing}\` is new, so Git has no older version of it.` };
@@ -108,12 +139,6 @@ const RUN: Record<Command, Runner> = {
     return done(unstage ? { ...repo, merging, staged: put_(repo.staged) } : { ...repo, folder: put_(repo.folder) }, 'restore');
   },
 };
-
-/** Coworkers are called by their name, and the player is "You". */
-function authorOf({ by }: Commit): string {
-  const name = by === undefined ? 'you' : by;
-  return `${name.charAt(0).toUpperCase()}${name.slice(1)} <${name}@example.com>`;
-}
 
 /** Runs one line the way a terminal would. */
 export function run(repo: Repo, line: string): Result {
@@ -133,5 +158,7 @@ export function run(repo: Repo, line: string): Result {
   }
   if (!repo.started && command !== 'init' && command !== 'clone') return refuse(repo, command, ['fatal: not a git repository (or any of the parent directories): .git'], { say: "Git isn't watching this folder yet.", fix: 'git init' });
   if (rest.some((word) => word === '&&' || word === ';')) return refuse(repo, command, [], { say: 'Try one command at a time.' });
+  if (repo.list) return refuse(repo, command, [], { say: 'The list is still open in the editor. Save and close it first.' });
+  if (repo.bisect && !['bisect', 'status', 'log', 'show', 'diff', 'blame', 'reflog'].includes(command)) return refuse(repo, command, [], { say: "You're in the middle of a search. Finish it first, or stop it.", fix: 'git bisect reset' });
   return RUN[command](repo, rest);
 }

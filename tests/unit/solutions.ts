@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from 'vitest';
-import { historyOf, lastCommit, savedFiles, tipOf } from '../../src/git/index';
+import { historyOf, lastCommit, savedFiles, tipOf, titleOf } from '../../src/git/index';
 import type { Repo } from '../../src/git/index';
 import { isAct, tip } from '../../src/github/site';
 import { keepLine, take, wayTo } from '../../src/plan';
-import { begin, namesFor, taskFor } from '../../src/tasks';
+import { begin, isList, namesFor, taskFor } from '../../src/tasks';
 import type { TaskId } from '../../src/tasks';
 import { RealGit } from './real-git';
 
@@ -18,12 +18,15 @@ const seen = (repo: Repo): unknown => ({
   folder: repo.folder,
   staged: repo.staged,
   saved: savedFiles(repo),
-  messages: repo.commits.filter(({ id }) => historyOf(repo, lastCommit(repo)?.id).has(id)).map(({ message }) => message).sort(),
+  messages: repo.commits.filter(({ id }) => historyOf(repo, lastCommit(repo)?.id).has(id)).map(titleOf).sort(),
   branch: repo.head,
-  branches: Object.keys(repo.branches).sort().map((name) => `${name}: ${tipOf(repo, name)?.message ?? ''}`),
+  branches: Object.keys(repo.branches).sort().map((name) => `${name}: ${titleOf(tipOf(repo, name) ?? { message: '' })}`),
 });
 
-const subjects = (branches: Readonly<Record<string, string>>, commits: Repo['commits']): string[] => Object.keys(branches).sort().map((name) => `${name}: ${commits.find(({ id }) => id === branches[name])?.message ?? ''}`);
+const subjects = (branches: Readonly<Record<string, string>>, commits: Repo['commits']): string[] => Object.keys(branches).sort().map((name) => `${name}: ${titleOf(commits.find(({ id }) => id === branches[name]) ?? { message: '' })}`);
+const seenMore = (repo: Repo): unknown => ({ tags: subjects(repo.tags, repo.commits), stash: repo.stash.map(({ title }) => title.replace(/\b[0-9a-f]{7}\b/, 'ID')) });
+/** The same line with the id that real Git gave to that commit. */
+const translated = (line: string, repo: Repo, git: RealGit): string => line.replace(/\b[0-9a-f]{7}$/, (id) => git.idOf(titleOf(repo.commits.find((commit) => commit.id.startsWith(id)) ?? { message: '' })));
 const seenOnline = (repo: Repo): unknown => ({
   origin: repo.origin,
   tracking: subjects(repo.tracking, repo.commits),
@@ -46,10 +49,14 @@ export function checkSolutions(ids: readonly TaskId[]): void {
     let repo = begin(task.start);
     let command: string | null = null;
     expect(task.done(repo, null)).toBe(false);
+    let opened = '';
     for (const step of task.solution) {
-      if (typeof step === 'object' && isAct(step)) git.act(step, repo.online);
+      if (isList(step)) expect(git.rebase(opened, step.list).output).toContain('Successfully rebased');
+      else if (typeof step === 'object' && isAct(step)) git.act(step, repo.online);
       else if (typeof step === 'object') git.write({ [step.file]: keepLine(repo, step).folder[step.file] ?? '' });
-      const ok = typeof step === 'string' ? git.type(step).ok : true;
+      // The list opens in the next step.
+      if (typeof step === 'string' && step.startsWith('git rebase -i')) opened = step;
+      const ok = typeof step === 'string' && step !== opened ? git.type(translated(step, repo, git)).ok : true;
       const was = repo;
       ({ repo, command } = take(repo, step));
       expect(ok, JSON.stringify(step)).toBe(was.merging !== null || repo.merging === null); // Git calls a conflict a failure
@@ -57,6 +64,7 @@ export function checkSolutions(ids: readonly TaskId[]): void {
     expect(task.done(repo, command)).toBe(true);
     const truth = git.read();
     if (repo.started) expect(seen(repo)).toEqual({ ...truth, messages: truth.messages.sort() });
+    expect(seenMore(repo)).toEqual(git.readMore());
     expect(seenOnline(repo)).toEqual(git.readOnline(repo.online));
     expect(wayTo(task, begin(task.start))).toEqual(task.solution);
   });

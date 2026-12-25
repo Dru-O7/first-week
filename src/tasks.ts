@@ -1,10 +1,14 @@
-import { emptyFolder, get, lastCommit, run, savedFiles, stagedChanges, tipOf, write } from './git/index';
-import type { Command, Files, Repo } from './git/index';
-import { closes, isAct, perform, siteAt, tip, urlOf } from './github/site';
-import type { Act, Person, Site, Team } from './github/site';
+import { get, lastCommit, savedFiles, stagedChanges, tipOf } from './git/index';
+import type { Files, Repo, Word } from './git/index';
+import { closes, isAct, tip, urlOf } from './github/site';
+import type { Act, Person, Team } from './github/site';
+import { LATER, LATER_IDS } from './later-tasks';
+import type { App } from './later-tasks';
+import { APP, LINKED, NOTE, OFFICE, SHARED, URL, WAITING, at, html, sameOnline, siteOf } from './setup';
+export { begin } from './setup';
 
 /** Everything the player learns to do. `git restore` and `git restore --staged` are two different things to learn. */
-export const SKILLS = ['init', 'status', 'add', 'commit', 'diff', 'log', 'restore', 'unstage', 'branch', 'switch', 'merge', 'conflict', 'new-repo', 'remote', 'push', 'pull', 'clone', 'open-pull', 'merge-pull', 'issue'] as const;
+export const SKILLS = ['init', 'status', 'add', 'commit', 'diff', 'log', 'restore', 'unstage', 'branch', 'switch', 'merge', 'conflict', 'new-repo', 'remote', 'push', 'pull', 'clone', 'open-pull', 'merge-pull', 'issue', 'amend', 'stash', 'stash-pop', 'revert', 'reset-soft', 'diff-staged', 'graph', 'show', 'fetch', 'branch-delete', 'tag', 'rebase', 'force', 'cherry-pick', 'squash', 'blame', 'reset-hard', 'reflog', 'bisect'] as const;
 export type Skill = (typeof SKILLS)[number];
 
 /** These are done with a tap, on the line to keep or on the GitHub page. */
@@ -29,6 +33,25 @@ export const WORDS: Readonly<Record<Typed, string>> = {
   push: 'git push',
   pull: 'git pull',
   clone: 'git clone',
+  amend: 'git commit --amend -m',
+  stash: 'git stash',
+  'stash-pop': 'git stash pop',
+  revert: 'git revert --no-edit',
+  'reset-soft': 'git reset --soft',
+  'diff-staged': 'git diff --staged',
+  graph: 'git log --oneline --graph',
+  show: 'git show',
+  fetch: 'git fetch',
+  'branch-delete': 'git branch -d',
+  tag: 'git tag',
+  rebase: 'git rebase',
+  force: 'git push --force-with-lease',
+  'cherry-pick': 'git cherry-pick',
+  squash: 'git rebase -i',
+  blame: 'git blame',
+  'reset-hard': 'git reset --hard',
+  reflog: 'git reflog',
+  bisect: 'git bisect',
 };
 
 /** A tap on the line to keep. */
@@ -36,10 +59,16 @@ export interface Keep {
   readonly file: string;
   readonly keep: 'ours' | 'theirs';
 }
-/** Something the player does: a typed line, a tap on a line, or something on the GitHub page. */
-export type Step = string | Keep | Act;
+/** The list that `git rebase -i` opens, saved and closed with a word in front of each commit. */
+export interface List {
+  readonly list: readonly Word[];
+}
+/** Something the player does: a typed line, a tap on a line, a list in the editor, or something on the GitHub page. */
+export type Step = string | Keep | List | Act;
+export const isList = (step: Step | undefined): step is List => typeof step === 'object' && 'list' in step;
 
 export function skillIn(step: Step | undefined): Skill | undefined {
+  if (isList(step)) return 'squash';
   if (typeof step === 'object') return !isAct(step) ? 'conflict' : step.act === 'open-issue' ? 'issue' : step.act;
   const found = SKILLS.filter(isTyped).filter((skill) => `${step ?? ''} `.startsWith(`${WORDS[skill]} `));
   return found.sort((a, b) => WORDS[b].length - WORDS[a].length)[0];
@@ -78,7 +107,7 @@ export interface Task {
   readonly start: Setup;
   /** Looks at the repository, never at the text typed. The "look" tasks ask which command ran instead. */
   readonly done: (repo: Repo, command: string | null) => boolean;
-  readonly look?: Command;
+  readonly look?: string;
   readonly solution: readonly Step[];
   readonly uses: readonly Skill[];
   /** The command this task shows for the first time. Nothing costs patience, and the answer is behind the Hint button. */
@@ -86,8 +115,11 @@ export interface Task {
   /** Files that belong in the next save. The rest should stay out. */
   readonly wanted: readonly string[];
   readonly note?: string;
-  /** The branch this task makes. */
+  /** The branch this task makes, or the name it gives to a commit. */
   readonly branch?: string;
+  readonly tag?: string;
+  /** What the app does when you try it, in a task that searches for a broken commit. */
+  readonly app?: App;
   /** Says what's wrong when a click on GitHub led somewhere the task can't go on from. That click is taken back. */
   readonly stop?: (repo: Repo) => string | null;
   /** What Priya says before each step, in a task that shows more than one. */
@@ -126,7 +158,6 @@ const SLOGANS: readonly { readonly mine: string; readonly leos: string; readonly
   { mine: 'Save a fern today', leos: 'Dry fern, sad fern', keep: 'ours' },
   { mine: 'Be kind to your cactus', leos: 'Water now, nap later', keep: 'theirs' },
 ];
-const at = <T>(list: readonly T[], i: number): T => list[i % list.length] as T;
 
 /** `place` keeps practice tasks from using the same files as the tasks around them. */
 export function namesFor(turn: number, place = 0): Names {
@@ -135,14 +166,8 @@ export function namesFor(turn: number, place = 0): Names {
   return { page, thing, junk, junkIs, joke, turn, feature: at(FEATURES, turn + place) };
 }
 
-export function begin(setup: Setup): Repo {
-  return setup.reduce<Repo>((repo, step) => (typeof step === 'string' ? run(repo, step).repo : isAct(step) ? perform(repo, step) : write(repo, step)), emptyFolder);
-}
-
 /** Keeps TypeScript from mixing up lists of different files. */
 const files = (all: Files): Files => all;
-const html = (thing: string): string => `<h1>${thing}</h1>\n<p>Water your plants.</p>\n`;
-const NOTE = 'extra pickles\nno onions\n';
 
 const typo = (thing: string, turn: number): string => html(thing).replace('plants', at(TYPOS, turn));
 const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
@@ -154,25 +179,12 @@ const savedWithout = (name: string, junk?: string) => (repo: Repo): boolean => {
   return get(saved, name) !== undefined && get(saved, name) === get(repo.folder, name) && (junk === undefined || get(saved, junk) === undefined);
 };
 
-type Maker = (names: Names) => Task;
+export type Maker = (names: Names) => Task;
 
-/** Where Day 2 starts: a small app with one save. */
-const OFFICE: Setup = [{ 'homepage.html': html('homepage') }, 'git init', 'git add .', 'git commit -m "Add homepage"'];
 /** The same, with something new saved on a branch of its own. */
 const madeOn = (branch: string, file: string, thing: string): Setup => [...OFFICE, `git switch -c ${branch}`, { [file]: html(thing) }, 'git add .', `git commit -m "Add ${thing}"`];
 
 // ---- Day 3 ----
-
-const APP = 'plant-app';
-const URL = urlOf(APP);
-/** The app, saved here, with an empty repository waiting on GitHub. */
-const WAITING: Setup = [...OFFICE, { act: 'new-repo', name: APP }];
-const LINKED: Setup = [...WAITING, `git remote add origin ${URL}`];
-/** The same app here and on GitHub. */
-const SHARED: Setup = [...LINKED, 'git push -u origin main'];
-const siteOf = (repo: Repo): Site | undefined => siteAt(repo.online, repo.origin)?.[1];
-/** True when the newest commit of a branch is the same here and on GitHub. */
-const sameOnline = (repo: Repo, branch: string): boolean => repo.branches[branch] !== undefined && repo.branches[branch] === siteOf(repo)?.branches[branch];
 
 /** A bug that gets fixed on a branch, and the small change Priya asks for afterwards. */
 interface Fix {
@@ -228,10 +240,12 @@ const TASK_IDS = [
   'practice-restore', 'practice-unstage', 'practice-branch', 'practice-merge',
   'new-repo', 'remote', 'push', 'pull', 'clone', 'push-branch', 'open-pull', 'review', 'merge-pull', 'issue', 'launch',
   'practice-connect', 'practice-push', 'practice-pull', 'practice-clone', 'practice-ask', 'practice-issue',
+  ...LATER_IDS,
 ] as const;
 export type TaskId = (typeof TASK_IDS)[number];
 
 const TASKS: Readonly<Record<TaskId, Maker>> = {
+  ...LATER,
   init: ({ page, thing, junk, turn }) => ({
     id: 'init',
     from: 'maya',
@@ -916,8 +930,42 @@ export const DAYS: readonly Day[] = [
     summary: 'You can put a project on GitHub, open a pull request and work with a team.',
     intro: 'Git saves your work on your computer. GitHub is a website that keeps a copy online, so you can share it and work with others.',
   },
+  {
+    name: 'Day 4',
+    about: 'Fix your mistakes',
+    steps: ['amend', 'stash', 'practice', 'stash-pop', 'practice', 'revert', 'practice', 'reset-soft', 'practice', 'day-four-end'],
+    summary: 'You can fix a commit, put work aside and undo things without losing them.',
+    intro: 'Everyone makes mistakes with Git, even me. Today you learn how to fix them.',
+  },
+  {
+    name: 'Day 5',
+    about: 'Keep it tidy',
+    steps: ['diff-staged', 'graph', 'practice', 'show', 'practice', 'fetch', 'practice', 'branch-delete', 'tag', 'practice', 'day-five-end'],
+    summary: 'You can look before you save or pull, clean up branches and name a version.',
+  },
+  {
+    name: 'Day 6',
+    about: 'Rewrite history',
+    steps: ['rebase', 'force', 'practice', 'cherry-pick', 'practice', 'squash', 'practice', 'day-six-end'],
+    summary: 'You can move commits, copy them and join them into one.',
+    intro: 'Today you change commits that already exist. Only do that on your own branches, and never on `main`.',
+  },
+  {
+    name: 'Day 7',
+    about: 'Save the day',
+    steps: ['blame', 'reset-hard', 'practice', 'reflog', 'rescue', 'practice', 'bisect', 'practice', 'day-seven-end'],
+    summary: 'You can find out who, when and why, and bring back what was lost.',
+  },
 ];
-export const PRACTICE: readonly TaskId[] = ['practice-init', 'practice-status', 'practice-save', 'practice-diff', 'practice-log', 'practice-restore', 'practice-unstage', 'practice-branch', 'practice-merge', 'practice-connect', 'practice-pull', 'practice-push', 'practice-clone', 'practice-ask', 'practice-issue'];
+/** The app launches after this day. Everything later is for those who want more. */
+export const LAUNCH = 2;
+/** Where a player can start: from nothing, or with some Git behind them. */
+export const LEVELS: readonly { readonly day: number; readonly who: string }[] = [
+  { day: 0, who: "I'm new to Git" },
+  { day: 3, who: 'I know the basics' },
+  { day: 5, who: 'I use Git every day' },
+];
+export const PRACTICE: readonly TaskId[] = ['practice-init', 'practice-status', 'practice-save', 'practice-diff', 'practice-log', 'practice-restore', 'practice-unstage', 'practice-branch', 'practice-merge', 'practice-connect', 'practice-pull', 'practice-push', 'practice-clone', 'practice-ask', 'practice-issue', ...LATER_IDS.filter((id) => id.startsWith('practice-'))];
 
 /** Priya's first hint: which command helps, but not the whole line. */
 export const FIRST_HINT: Readonly<Record<Skill, string>> = {
@@ -941,6 +989,25 @@ export const FIRST_HINT: Readonly<Record<Skill, string>> = {
   'open-pull': 'This one happens on GitHub. Look for **Compare & pull request**.',
   'merge-pull': 'This one happens on GitHub. Open the pull request, and look for **Merge pull request**.',
   issue: 'This one happens on GitHub. Look under **Issues**.',
+  amend: '`git commit --amend` replaces the last commit. It needs `-m` and the message in quotes.',
+  stash: '`git stash` puts unsaved changes aside.',
+  'stash-pop': '`git stash pop` brings back what you put aside.',
+  revert: '`git revert` undoes a commit with a new one. Put `--no-edit` and the commit after it: `HEAD` is the last one.',
+  'reset-soft': '`git reset --soft` takes commits back but keeps their changes. `HEAD~1` means one commit back.',
+  'diff-staged': '`git diff` can also show what is staged. It needs one more word for that.',
+  graph: '`git log` can draw. Add `--oneline` and `--graph`.',
+  show: '`git show` prints a commit and what it changed.',
+  fetch: '`git fetch` gets the news from GitHub, but leaves your files alone.',
+  'branch-delete': '`git branch -d` deletes a branch. Put its name after it.',
+  tag: '`git tag` gives the commit you are on a name. Put the name after it.',
+  rebase: '`git rebase` puts your branch on top of another one. Put the name of that one after it.',
+  force: '`git push` needs an extra word here: `--force-with-lease`.',
+  'cherry-pick': '`git cherry-pick` copies one commit. Put its id after it.',
+  squash: '`git rebase -i` opens a list of commits. `HEAD~2` puts the last two in it, and `squash` joins one with the one above.',
+  blame: '`git blame` shows who changed each line. Put the file name after it.',
+  'reset-hard': '`git reset --hard` goes to another commit and throws away the rest. Put `HEAD~1` or an id after it.',
+  reflog: '`git reflog` lists everything that happened here.',
+  bisect: '`git bisect` searches for the commit that broke something. It takes `start`, `good`, `bad` and `reset`.',
 };
 
 /** Every click of something that happens on the GitHub page. */

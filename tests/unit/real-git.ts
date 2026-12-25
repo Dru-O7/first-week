@@ -1,9 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { split } from '../../src/git/index';
-import type { Files } from '../../src/git/index';
+import type { Files, Word } from '../../src/git/index';
 import { repoName, urlOf } from '../../src/github/site';
 import type { Act, Online, Team } from '../../src/github/site';
 
@@ -18,9 +18,9 @@ export class RealGit {
     mkdirSync(this.#server);
   }
 
-  #git(cwd: string, words: readonly string[], who = 'You'): { ok: boolean; output: string } {
+  #git(cwd: string, words: readonly string[], who = 'You', more: NodeJS.ProcessEnv = {}): { ok: boolean; output: string } {
     const settings = { 'init.defaultBranch': 'main', 'user.name': who, 'user.email': `${who.toLowerCase()}@example.com`, [`url.${this.#server}/.insteadOf`]: 'https://github.example/team/' };
-    const env: NodeJS.ProcessEnv = { PATH: process.env['PATH'], HOME: this.#root, LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_EDITOR: 'true', GIT_CONFIG_COUNT: String(Object.keys(settings).length) };
+    const env: NodeJS.ProcessEnv = { PATH: process.env['PATH'], HOME: this.#root, LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_EDITOR: 'true', GIT_CONFIG_COUNT: String(Object.keys(settings).length), ...more };
     for (const [i, [key, value]] of Object.entries(settings).entries()) Object.assign(env, { [`GIT_CONFIG_KEY_${i}`]: key, [`GIT_CONFIG_VALUE_${i}`]: value });
     const { status, stdout, stderr } = spawnSync('git', words, { cwd, env, encoding: 'utf8' });
     return { ok: status === 0, output: (stdout + stderr).replaceAll(`${this.#server}/`, 'https://github.example/team/') };
@@ -36,6 +36,25 @@ export class RealGit {
     // Git clones into a new folder, and the game goes on inside it.
     if (line.startsWith('git clone') && result.ok) this.folder = join(this.folder, /into '(.+)'/.exec(result.output)?.[1] ?? '');
     return result;
+  }
+
+  /** `git rebase -i`, with an editor that writes a word in front of each commit in the list. */
+  rebase(line: string, words: readonly Word[]): { ok: boolean; output: string } {
+    const editor = join(this.#root, 'editor.sh');
+    writeFileSync(editor, `#!/bin/sh\nawk -v words="${words.join(' ')}" 'BEGIN { split(words, w, " ") } /^pick / { n++; sub(/^pick/, w[n]) } { print }' "$1" > "$1.new" && mv "$1.new" "$1"\n`);
+    chmodSync(editor, 0o755);
+    return this.#git(this.folder, split(line).words.slice(1), 'You', { GIT_SEQUENCE_EDITOR: editor });
+  }
+
+  /** The id a commit with this title has here. Ids are never the same as in the game. */
+  idOf(title: string): string {
+    const lines = this.type('git log --all --reflog --format="%h %s"').output.split('\n');
+    return lines.find((line) => line.slice(line.indexOf(' ') + 1) === title)?.split(' ')[0] ?? '';
+  }
+  /** Names, and the work that was put aside. */
+  readMore(): { tags: string[]; stash: string[] } {
+    const lines = (text: string): string[] => text.split('\n').filter(Boolean);
+    return { tags: lines(this.type('git for-each-ref refs/tags --format="%(refname:short): %(subject)"').output), stash: lines(this.type('git stash list --format=%s').output).map((line) => line.replace(/\b[0-9a-f]{7}\b/, 'ID')) };
   }
 
   /** What a click on GitHub or a coworker does, done with another copy of the project. Issues and reviews aren't part of Git. */

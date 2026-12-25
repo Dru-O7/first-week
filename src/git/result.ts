@@ -19,6 +19,8 @@ export interface Result {
 
 export type Runner = (repo: Repo, words: readonly string[]) => Result;
 
+/** For things real Git would do and the game doesn't. It says so instead of pretending. */
+export const beyond = (repo: Repo, command: string, say: string): Result => ({ repo, kind: 'refused', command, output: [], help: { say } });
 export const NOT_HERE: Help = { say: "That's a real Git command, but you don't need it here." };
 
 export const refuse = (repo: Repo, command: string | null, output: readonly string[], help: Help): Result => ({ repo, kind: 'refused', command, output, help });

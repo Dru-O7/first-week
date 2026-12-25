@@ -63,7 +63,7 @@ describe('typing', () => {
     ['git add logn.html', ready, "There's no file called `logn.html` here.", 'git add login.html'],
     ['git commit -m "Add', ready, 'The message needs a quote at the end too.', 'git commit -m "Add"'],
     ['git commit -m "a"', ready, 'Nothing is staged yet. Use `git add` first.', undefined],
-    ['git stash', ready, "That's a real Git command, but you don't need it here.", undefined],
+    ['git worktree', ready, "That's a real Git command, but you don't need it here.", undefined],
     ['git __proto__', ready, "Git doesn't know that word.", undefined],
     ['git add __proto__', ready, "There's no file called `__proto__` here.", undefined],
   ])('%s gets one sentence and a fix', (line, repo, say, fix) => {

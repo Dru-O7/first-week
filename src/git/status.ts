@@ -12,7 +12,8 @@ export function status(repo: Repo): readonly string[] {
   const open = merging?.open ?? [];
   const first = !Object.hasOwn(repo.branches, repo.head);
   const ahead = sinceGitHub(repo);
-  const out = [`On branch ${repo.head}`, ...ahead, ...(ahead.length > 0 ? [''] : [])];
+  const searching = repo.bisect ? [`You are currently bisecting, started from branch '${repo.head}'.`, '  (use "git bisect reset" to get back to the original branch)', ''] : [];
+  const out = [repo.loose === null ? `On branch ${repo.head}` : `HEAD detached at ${repo.loose.slice(0, 7)}`, ...(repo.loose === null ? ahead : []), ...(ahead.length > 0 && repo.loose === null ? [''] : []), ...searching];
   if (first) out.push('', 'No commits yet', '');
   if (merging && open.length > 0) out.push('You have unmerged paths.', '  (fix conflicts and run "git commit")', '  (use "git merge --abort" to abort the merge)', '');
   else if (merging) out.push('All conflicts fixed but you are still merging.', '  (use "git commit" to conclude merge)', '');

@@ -81,6 +81,15 @@
   section:nth-child(3) {
     border-color: var(--github);
   }
+  section:nth-child(4) {
+    border-color: var(--folder);
+  }
+  section:nth-child(6) {
+    border-color: var(--staged);
+  }
+  section:nth-child(7) {
+    border-color: var(--github);
+  }
   h3 {
     margin: 0 0 6px;
     font-size: 18px;
@@ -107,19 +116,23 @@
       print-color-adjust: exact;
       -webkit-print-color-adjust: exact;
     }
+    /* Three columns fit on one page, whatever is in them. */
     .groups {
-      grid-template-columns: repeat(3, 1fr);
-      gap: 8px;
+      display: block;
+      columns: 3;
+      column-gap: 8px;
     }
     section {
+      margin-bottom: 8px;
       padding: 6px 8px;
+      break-inside: avoid;
     }
     dt,
     dd,
     dt :global(code) {
       font-size: 11px;
     }
-    a,
+    .top a,
     button {
       display: none;
     }

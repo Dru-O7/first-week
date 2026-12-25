@@ -1,10 +1,11 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { click, keep, newGame, nextStep, nextTask, save, startDay, type as typeIn } from '../../src/game';
+import { click, edit, keep, newGame, nextStep, nextTask, save, skipTo, startDay, type as typeIn } from '../../src/game';
 import type { Game } from '../../src/game';
 import { isAct } from '../../src/github/site';
 import type { Act } from '../../src/github/site';
-import { DAYS } from '../../src/tasks';
+import { commitById, titleOf } from '../../src/git/index';
+import { DAYS, LAUNCH, isList } from '../../src/tasks';
 import type { Keep } from '../../src/tasks';
 
 const box = (page: Page) => page.getByLabel('Git command');
@@ -40,7 +41,7 @@ async function fits(page: Page): Promise<void> {
 function forward(game: Game): Game {
   if (game.screen === 'solved') return nextTask(game);
   const step = nextStep(game);
-  return typeof step === 'string' ? typeIn(game, step) : isAct(step) ? click(game, step) : keep(game, step);
+  return typeof step === 'string' ? typeIn(game, step) : isAct(step) ? click(game, step) : isList(step) ? edit(game, step) : keep(game, step);
 }
 /** The start of a day, with the days before it behind the player. Which practice tasks come depends on them. */
 function startOf(day: number): Game {
@@ -107,12 +108,17 @@ async function playDay(page: Page, day: number, hands: Hands): Promise<void> {
       await onGitHub(hands, step);
       game = click(game, step);
       if (game.screen === 'task') await hands.press('← Your computer');
+    } else if (isList(step)) {
+      for (const [i, word] of step.list.entries()) if (word === 'squash') await hands.press(`pick ${titleOf(commitById(game.repo, game.repo.list?.commits[i]) ?? { message: '' })}`);
+      await hands.look?.();
+      await hands.press('Save and close');
+      game = edit(game, step);
     } else {
       await hands.press(new RegExp(`${lineToKeep(game, step)}$`));
       game = keep(game, step);
     }
   }
-  await expect(page.getByRole('heading', { name: day === DAYS.length - 1 ? 'We launched!' : `Day ${day + 1} is done` })).toBeVisible();
+  await expect(page.getByRole('heading', { name: day === LAUNCH ? 'We launched!' : day === DAYS.length - 1 ? "You're Head of Git!" : `Day ${day + 1} is done` })).toBeVisible();
   await hands.look?.();
 }
 
@@ -139,8 +145,16 @@ const keyboard = (page: Page): Hands => ({
 
 const fingers = (page: Page): Hands => ({
   run: async (line) => {
-    const [, command = '', flag, rest] = /^(git (?:switch -c|restore --staged|commit -m|remote add origin|\S+))(?: (-u origin))?(?: (.+))?$/.exec(line) ?? [];
-    for (const word of [command, flag, rest].filter((part) => part !== undefined)) await page.getByRole('group', { name: 'Words to tap' }).getByRole('button', { name: word, exact: true }).tap();
+    const words = page.getByRole('group', { name: 'Words to tap' }).getByRole('button');
+    for (let rest = line; rest !== ''; ) {
+      // A commit's button says its id and its message.
+      const offers = await words.evaluateAll((buttons) => buttons.map(({ ariaLabel }) => ariaLabel ?? ''));
+      const wordOf = (offer: string): string => /^[0-9a-f]{7}(?= )/.exec(offer)?.[0] ?? offer;
+      const best = offers.filter((offer) => `${rest} `.startsWith(`${wordOf(offer)} `)).sort((a, b) => b.length - a.length)[0];
+      expect(best, `a word to tap for "${rest}", out of ${offers.join(', ')}`).toBeDefined();
+      await words.filter({ visible: true }).nth(offers.indexOf(best ?? '')).tap();
+      rest = rest.slice(wordOf(best ?? '').length).trim();
+    }
     await expect(box(page)).toHaveValue(line);
     await expect(box(page)).not.toBeFocused(); // the keyboard of the phone never has to open
     await page.getByRole('button', { name: 'Run', exact: true }).tap();
@@ -480,4 +494,78 @@ test('typed text is never treated as HTML', async ({ page }) => {
   await type(page, '<img src=x onerror=alert(1)>');
   await expect(page.getByText('$ <img src=x onerror=alert(1)>')).toBeVisible();
   await expect(page.locator('img[src]')).toHaveCount(0);
+});
+
+test('someone who knows Git starts later, and the days before count as finished', async ({ page }) => {
+  await page.goto('/');
+  await fits(page);
+  await page.getByRole('button', { name: 'I use Git every day' }).click();
+  await expect(page.getByText('never on main.')).toBeVisible();
+  await page.getByRole('button', { name: 'Start Day 6' }).click();
+  await expect(page.getByText('on top of the newest main')).toBeVisible();
+  await page.getByRole('button', { name: 'Cheat sheet' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Cheat sheet' });
+  await expect(sheet.getByText('Fix your mistakes')).toBeVisible();
+  await expect(sheet.getByText('Rewrite history')).toHaveCount(0);
+  await expect(sheet.getByRole('button', { name: 'Checklist for your own project' })).toBeVisible();
+});
+
+test('after the launch there is more to learn, and the last day has its own end', async ({ page }) => {
+  await openAt(page, { ...startDay(newGame(), LAUNCH), screen: 'day-done' });
+  await page.getByRole('button', { name: 'Learn more on Day 4' }).click();
+  await page.getByRole('button', { name: 'Start Day 4' }).click();
+  await expect(page.getByText("Change the last commit's message")).toBeVisible();
+  await page.evaluate((text) => localStorage.setItem('first-week', text), save({ ...skipTo(newGame(), DAYS.length - 1), screen: 'day-done' }));
+  await page.reload();
+  await expect(page.getByRole('heading', { name: "You're Head of Git!" })).toBeVisible();
+  await fits(page);
+  await page.getByRole('button', { name: 'Start over from Day 1' }).click();
+  await expect(page.getByRole('heading', { name: 'Day 1' })).toBeVisible();
+  await cups(page, 5);
+});
+
+test('the list of commits: change a word and back, a hint, a reload, and closing it unchanged', async ({ page }) => {
+  let game = startOf(5);
+  while (!game.repo.list) game = forward(game);
+  await openAt(page, game);
+  await expect(box(page)).toHaveCount(0);
+  await page.getByRole('button', { name: 'pick Fix typo', exact: true }).click();
+  await page.getByRole('button', { name: 'squash Fix typo', exact: true }).click();
+  await expect(page.getByRole('button', { name: /^squash/ })).toHaveCount(0);
+  await page.reload();
+  await page.getByRole('button', { name: 'Save and close' }).click();
+  await expect(page.getByText('Nothing changed, because every line still says pick.')).toBeVisible();
+  await cups(page, 5);
+  await type(page, 'git rebase -i HEAD~3');
+  const hint = page.getByRole('button', { name: 'Hint', exact: true });
+  await hint.click();
+  await hint.click();
+  await expect(page.getByText('everywhere except in the first line')).toBeVisible();
+  await fits(page);
+});
+
+test('a search shows where you are, what the app does, and what is known already', async ({ page }) => {
+  let game = startOf(6);
+  while (!game.repo.bisect) game = forward(game);
+  await openAt(page, game);
+  const commits = page.getByRole('region', { name: 'Commits' });
+  await expect(commits.getByText('HEAD', { exact: true })).toBeVisible();
+  await expect(commits.getByText('v1.0', { exact: true })).toBeVisible();
+  await expect(commits.getByText('bad', { exact: true })).toHaveCount(1);
+  await expect(page.getByText('The alarm rings at 3 am')).toBeVisible();
+  await type(page, 'git bisect bad');
+  await expect(page.getByText('The alarm rings at 9 am')).toBeVisible();
+});
+
+test('work put aside waits in a drawer, and what changed is in view after a diff', async ({ page }) => {
+  let game = startOf(3);
+  while (game.task !== 'stash') game = forward(game);
+  await openAt(page, game);
+  await type(page, 'git stash');
+  await expect(page.getByRole('region', { name: 'Your folder' }).getByText('Put aside')).toBeVisible();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.evaluate((text) => localStorage.setItem('first-week', text), save(startOf(4)));
+  await page.reload();
+  await type(page, 'git diff --staged');
+  await expect(page.getByText('+<p>Plant food: 500 dollars</p>')).toBeInViewport({ ratio: 0.95 });
 });

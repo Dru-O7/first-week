@@ -42,16 +42,16 @@ export function count(before: Files, after: Files): { files: number; added: numb
 }
 
 /** What `git diff` prints for one file. The files in the game are short, so one hunk holds all of it. */
-export function showDiff(name: string, before: string, after: string | undefined): readonly string[] {
-  const lines = diffLines(before, after ?? '');
+export function showDiff(name: string, before: string | undefined, after: string | undefined): readonly string[] {
+  const lines = diffLines(before ?? '', after ?? '');
   const span = (skip: '+' | '-'): string => {
     const size = lines.filter(({ sign }) => sign !== skip).length;
     return size === 1 ? '1' : `${size === 0 ? 0 : 1},${size}`;
   };
   return [
     `diff --git a/${name} b/${name}`,
-    ...(after === undefined ? ['deleted file mode 100644'] : []),
-    `--- a/${name}`,
+    ...(before === undefined ? ['new file mode 100644'] : after === undefined ? ['deleted file mode 100644'] : []),
+    `--- ${before === undefined ? '/dev/null' : `a/${name}`}`,
     `+++ ${after === undefined ? '/dev/null' : `b/${name}`}`,
     `@@ -${span('+')} +${span('-')} @@`,
     ...lines.map(({ sign, text }) => sign + text),

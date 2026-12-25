@@ -29,7 +29,8 @@ describe('cheat sheet', () => {
     while (game.screen !== 'day-done') game = game.screen === 'solved' ? nextTask(game) : type(game, String(nextStep(game)));
     expect(learned(game)).toEqual(['init', 'status', 'add', 'commit', 'diff', 'log', 'restore', 'unstage']);
     expect(learned(restartDay(game))).toContain('add');
-    expect(learned(first, true)).toEqual(SKILLS);
+    expect(learned(first, DAYS.length)).toEqual(SKILLS);
+    expect(learned(first, 3)).not.toContain('stash');
   });
 });
 
@@ -66,9 +67,11 @@ describe('checklist', () => {
 describe('settings', () => {
   test.each([null, '', '{', '[]', '5', 'null'])('broken settings start fresh: %s', (text) => expect(loadSettings(text)).toEqual(FRESH));
   test('good ones come back, and wrong parts are left out', () => {
-    const settings = { sound: false, launched: true, ticks: [0, 2] };
+    const settings = { sound: false, days: 5, ticks: [0, 2] };
     expect(loadSettings(JSON.stringify(settings))).toEqual(settings);
-    expect(loadSettings('{"sound":"loud","launched":1,"ticks":[2,2,9,"x"]}')).toEqual({ sound: true, launched: false, ticks: [2] });
+    expect(loadSettings('{"sound":"loud","days":99,"ticks":[2,2,9,"x"]}')).toEqual({ sound: true, days: 0, ticks: [2] });
+    // From before Day 4.
+    expect(loadSettings('{"sound":true,"launched":true,"ticks":[]}')).toEqual({ sound: true, days: 3, ticks: [] });
   });
 });
 
@@ -89,6 +92,6 @@ describe('sounds', () => {
     expect(soundFor({ ...costly, patience: 1 }, type({ ...costly, patience: 1 }, 'git init'))).toBe('home');
     const done = (day: number): Game => ({ ...start, day, step: (DAYS[day]?.steps.length ?? 1) - 1, screen: 'day-done' });
     expect(soundFor({ ...done(0), screen: 'solved' }, done(0))).toBe('day');
-    expect(soundFor({ ...done(2), screen: 'solved' }, done(2))).toBe('launch');
+    for (const day of [2, DAYS.length - 1]) expect(soundFor({ ...done(day), screen: 'solved' }, done(day))).toBe('launch');
   });
 });
