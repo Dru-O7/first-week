@@ -298,7 +298,7 @@ const TRIES: Readonly<Record<string, Try>> = {
     then: (lab, { also = [] }) => {
       const [good = '', bad = '', reset = ''] = also.map(({ line }) => line);
       lab.must(good); // C works
-      expect(lab.must(bad)).toContain('is the first bad commit'); // D doesn't
+      expect(lab.must(bad)).toMatch(/is the first '?bad'? commit/); // D doesn't. Newer versions of Git put quotes around the word
       lab.must(reset);
       expect(lab.must('git symbolic-ref --short HEAD')).toBe('main\n');
     },

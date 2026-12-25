@@ -154,15 +154,17 @@ describe('hints', () => {
     let random = 7;
     const roll = (sides: number): number => (random = (random * 48271) % 2147483647) % sides;
     const slow: string[] = [];
+    // The time this test uses itself. What else the computer is doing doesn't count.
+    const spent = (): number => process.cpuUsage().user / 1000;
     for (const [id, lines] of places) {
       const start = reach(id);
       for (let round = 0; round < 15; round += 1) {
         let game = start;
         for (let i = 0; i < 4 && game.screen === 'task'; i += 1) {
           const file = Object.keys(game.repo.merging?.files ?? {})[0];
-          const [from, line] = [performance.now(), lines[roll(lines.length)] ?? ''];
+          const [from, line] = [spent(), lines[roll(lines.length)] ?? ''];
           game = file !== undefined && roll(3) === 0 ? keep(game, { file, keep: roll(2) === 0 ? 'ours' : 'theirs' }) : type(game, line);
-          if (performance.now() - from > 400) slow.push(`${id}: ${line} took ${Math.round(performance.now() - from)} ms`);
+          if (spent() - from > 400) slow.push(`${id}: ${line} took ${Math.round(spent() - from)} ms`);
         }
         const left = game.patience;
         for (let i = 0; i < 8 && game.screen === 'task'; i += 1) game = next(game);
