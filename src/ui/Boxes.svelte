@@ -349,7 +349,7 @@
       display: none;
     }
     h2 {
-      font-size: 14.5px;
+      font-size: 14px;
       white-space: nowrap;
       grid-column: 1;
       grid-row: 1;

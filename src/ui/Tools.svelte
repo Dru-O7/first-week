@@ -31,6 +31,7 @@
     border-color: transparent;
     background: none;
     font-size: 15px;
+    white-space: nowrap;
   }
   @media (max-width: 700px) {
     button {

@@ -26,6 +26,7 @@
     margin-right: 6px;
     color: var(--soft);
     font-size: 15px;
+    white-space: nowrap;
   }
   .coffee {
     transform-origin: 50% 82%;

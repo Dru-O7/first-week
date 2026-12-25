@@ -14,7 +14,7 @@
 {/snippet}
 
 <div class="clash">
-  <p class="name">{file} <span>{both ? 'tap the line to keep' : 'chosen'}</span></p>
+  <p class="name">{file} <span>{both ? 'tap one to keep' : 'chosen'}</span></p>
   {#if both}<p class="mark">&lt;&lt;&lt;&lt;&lt;&lt;&lt; HEAD</p>{/if}
   {@render line('ours', repo.head, sides?.ours ?? '')}
   {#if both}<p class="mark">=======</p>{/if}
@@ -101,7 +101,7 @@
       font-size: 12px;
     }
     .text {
-      font-size: 14px;
+      font-size: 13.5px;
     }
   }
 </style>

@@ -123,7 +123,7 @@ const LAST_PAGES: readonly Feature[] = [feature('pricing', 'pricing.html', 'pric
 const TYPOS = ['pants', 'planets', 'parents'];
 const SLOGANS: readonly { readonly mine: string; readonly leos: string; readonly keep: 'ours' | 'theirs' }[] = [
   { mine: 'Your plants miss you', leos: 'Drink more, leaf more', keep: 'theirs' },
-  { mine: 'Save a fern today', leos: 'Wet roots, happy boots', keep: 'ours' },
+  { mine: 'Save a fern today', leos: 'Dry fern, sad fern', keep: 'ours' },
   { mine: 'Be kind to your cactus', leos: 'Water now, nap later', keep: 'theirs' },
 ];
 const at = <T>(list: readonly T[], i: number): T => list[i % list.length] as T;

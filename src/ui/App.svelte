@@ -188,11 +188,12 @@
   }
   .steps {
     flex: 1;
+    min-width: 0;
     display: flex;
     gap: 6px;
   }
   .steps span {
-    width: 14px;
+    flex: 0 1 14px;
     height: 14px;
     border: 2px solid var(--commits);
     border-radius: 50%;
