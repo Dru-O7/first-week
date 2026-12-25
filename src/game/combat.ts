@@ -1,0 +1,58 @@
+import { commitById, commitChanges, reachable } from '../engine/index';
+import type { Commit, CommitId, Repo, VersionId } from '../engine/index';
+import { effect, total } from './lines';
+import type { FileEntry } from './lines';
+
+export interface Hit {
+  readonly commit: CommitId;
+  readonly damage: number;
+}
+
+export function changedFiles(repo: Repo, commit: Commit): readonly FileEntry[] {
+  return commitChanges(repo, commit).flatMap(({ path, to }) => (to ? [[path, to] as const] : []));
+}
+
+/**
+ * Damage is worked out from history, never stored. `start` holds the commits that were on this enemy's
+ * branch when the fight began. Rewinding a commit takes its damage away, and no file version counts twice.
+ */
+export function damageHistory(repo: Repo, branch: string, start: ReadonlySet<CommitId>, armour = 0): readonly Hit[] {
+  const tip = repo.branches.get(branch);
+  if (tip === undefined) return [];
+  const seen = new Set<VersionId>();
+  for (const id of start) for (const file of repo.commits.get(id)?.tree.values() ?? []) seen.add(file.id);
+
+  const hits: Hit[] = [];
+  for (const commit of reachable(repo, tip)) {
+    if (start.has(commit.id) || commit.parents.length > 1) continue;
+    const fresh = changedFiles(repo, commit).filter(([, file]) => !seen.has(file.id));
+    for (const [, file] of fresh) seen.add(file.id);
+    const burn = total(fresh, 'burn');
+    if (burn > 0) hits.push({ commit: commit.id, damage: Math.max(0, burn - armour) });
+  }
+  return hits;
+}
+
+export interface OneTime {
+  readonly amount: number;
+  readonly seen: readonly VersionId[];
+}
+
+/** Block and chill trigger once per file version, when a commit first brings it in. */
+export function oneTimeEffect(repo: Repo, commits: readonly CommitId[], name: 'block' | 'chill', seen: readonly VersionId[]): OneTime {
+  const known = new Set(seen);
+  let amount = 0;
+  for (const id of commits) {
+    const commit = commitById(repo, id);
+    if (commit.parents.length > 1) continue;
+    const fresh = changedFiles(repo, commit).filter(([, file]) => !known.has(file.id));
+    for (const [, file] of fresh) known.add(file.id);
+    amount += total(fresh, name);
+  }
+  return { amount, seen: [...known] };
+}
+
+/** Every `hurt` line in the current commit. */
+export function bugsIn(commit: Commit): readonly FileEntry[] {
+  return [...commit.tree].filter(([, file]) => effect(file.line, 'hurt') > 0);
+}

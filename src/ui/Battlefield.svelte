@@ -1,0 +1,367 @@
+<script lang="ts">
+  import { fade } from 'svelte/transition';
+  import type { AppView, GraphNode, Scene } from '../app/index';
+  import Sprite from './Sprite.svelte';
+  import { isSprite, spritePath } from './sprites';
+  import { time } from './ui.svelte';
+
+  let { scene, events, beat, ondoor }: { scene: Scene; events: AppView['events']; beat: number; ondoor: (branch: string) => void } = $props();
+
+  let width = $state(720);
+  const narrow = $derived(width < 560);
+  const zoom = $derived(narrow ? 2 : width < 760 ? 3 : 4);
+  const stepX = $derived(narrow ? 56 : 28 * zoom);
+  const laneY = $derived(16 * zoom + 56);
+  const ground = $derived(16 * zoom + (narrow ? 36 : 44)); // where main runs, leaving room for the hero above it
+  const right = $derived(scene.kind === 'path' ? (narrow ? 250 : 300) : narrow ? 74 : 40 * zoom);
+
+  // Only the newest commits fit. The rest are off to the left, behind a dashed line.
+  const columns = $derived(Math.max(2, Math.floor((width - 34 - right) / stepX) + 1));
+  const hidden = $derived(Math.max(0, scene.graph.nodes.length - columns));
+  const shownColumns = $derived(scene.graph.nodes.length - hidden);
+  const left = $derived(Math.max(34, Math.round((width - (shownColumns - 1) * stepX - right) / 2)));
+  const xOf = (node: GraphNode): number => left + (node.column - hidden) * stepX;
+  const yOf = (node: GraphNode): number => ground + node.lane * laneY;
+  const nodes = $derived(scene.graph.nodes.filter((node) => node.column >= hidden));
+  const byId = $derived(new Map(scene.graph.nodes.map((node) => [node.id, node])));
+  const head = $derived(scene.graph.nodes.find((node) => node.isHead));
+  const lanes = $derived(Math.max(1, ...nodes.map((node) => node.lane + 1)));
+  const doors = $derived(scene.kind === 'path' ? scene.doors : []);
+  const height = $derived(Math.max(ground + (lanes - 1) * laneY + 50, doors.length * 76 + 12));
+
+  const tip = $derived(nodes.reduce<GraphNode | undefined>((best, node) => (node.refs.includes('main') ? node : best), undefined) ?? head);
+  const doorX = $derived((tip ? xOf(tip) : left) + (narrow ? 80 : 130));
+  const doorsTop = $derived(Math.max(4, ground - doors.length * 38 + 6));
+  const doorY = (i: number): number => doorsTop + i * 76;
+
+  const reach = $derived(14 * zoom + 6); // from a branch's last commit to its enemy
+  const spots = $derived(
+    scene.kind === 'fight'
+      ? scene.enemies.map((enemy) => {
+          const at = nodes.find((node) => node.refs.includes(enemy.branch));
+          return { enemy, x: (at ? xOf(at) : left) + reach, y: (at ? yOf(at) : ground) - 16 * zoom + 8 };
+        })
+      : [],
+  );
+
+  const landed = $derived(events.flatMap((event) => (event.type === 'landed' ? event.commits : [])));
+  const shout = $derived(landed.at(-1)?.message.split('\n')[0] ?? null);
+  const damage = $derived(events.reduce((sum, event) => sum + (event.type === 'hit' ? event.damage : 0), 0));
+  const healed = $derived(events.reduce((sum, event) => sum + (event.type === 'healed' ? event.amount : 0), 0));
+  const struck = $derived(events.some((event) => event.type === 'strike'));
+
+  /** A circle made of steps, so the lamp light has the same pixels as everything else. */
+  function disc(radius: number, pixel: number): string {
+    const rows: string[] = [];
+    for (let y = -radius; y < radius; y += 1) {
+      const half = Math.floor(Math.sqrt(radius * radius - (y + 0.5) * (y + 0.5))) * pixel;
+      rows.push(`M${-half} ${y * pixel}H${half}v${pixel}H${-half}z`);
+    }
+    return rows.join('');
+  }
+  const lampOuter = $derived(disc(11, 3 * zoom));
+  const lampInner = $derived(disc(7, 3 * zoom));
+
+  function linkPath(from: GraphNode, to: GraphNode): string {
+    const [x1, y1, x2, y2] = [xOf(from), yOf(from), xOf(to), yOf(to)];
+    return y1 === y2 ? `M${x1} ${y1}H${x2}` : `M${x1} ${y1}H${x1 + 22}L${x1 + stepX - 18} ${y2}H${x2}`;
+  }
+
+  const links = $derived(
+    scene.graph.links.flatMap(({ from, to }) => {
+      const [a, b] = [byId.get(from), byId.get(to)];
+      return a && b && b.column >= hidden ? [{ key: `${from}-${to}`, path: linkPath(a, b), crosses: a.lane !== b.lane }] : [];
+    }),
+  );
+
+  const refLabel = (node: GraphNode): string => {
+    const here = scene.graph.branch;
+    const others = node.refs.filter((name) => name !== here && !doors.some((door) => door.branch === name));
+    const mine = node.isHead ? (here === null ? ['HEAD'] : [`HEAD -> ${here}`]) : [];
+    return [...mine, ...others].join(', ');
+  };
+  const summary = $derived(
+    `Commit graph with ${scene.graph.nodes.length} commits. HEAD is ${scene.graph.branch === null ? 'detached' : `on ${scene.graph.branch}`}.`,
+  );
+</script>
+
+<div class="field" bind:clientWidth={width} style:height="{height}px">
+  <svg {width} {height} role="img" aria-label={summary}>
+    {#if head}
+      <g class="moves lamp" style:transform="translate({xOf(head)}px,{yOf(head) - 8 * zoom}px)">
+        <path d={lampOuter} /><path d={lampInner} />
+      </g>
+    {/if}
+    {#if hidden > 0}<path class="link older" d="M{left - 34} {ground}H{left}" />{/if}
+    {#each links as link (link.key)}
+      <path class={['link', { other: link.crosses }]} d={link.path} in:fade={{ duration: time(200) }} />
+    {/each}
+    {#each doors as door, i (door.branch)}
+      <path class="link door-link" d="M{tip ? xOf(tip) : left} {tip ? yOf(tip) : ground}H{doorX - 40}L{doorX - 12} {doorY(i) + 32}H{doorX}" />
+    {/each}
+    {#each spots as { enemy, x, y } (enemy.id)}
+      <path class="link door-link" d="M{x - reach} {y + 16 * zoom - 8}H{x + 16 * zoom}" />
+    {/each}
+    {#each nodes as node (node.id)}
+      <g class="moves" style:transform="translate({xOf(node)}px,{yOf(node)}px)" out:fade={{ duration: time(200) }}>
+        <g class={{ drop: landed.some((commit) => commit.id === node.id) }}>
+          <rect class={['commit', { enemy: node.byEnemy, head: node.isHead }]} x="-8" y="-8" width="16" height="16" />
+          <text class="id" y="26" text-anchor="middle">{node.short}</text>
+          {#if refLabel(node)}<text class={['ref', { here: node.isHead }]} x={node.column === hidden ? -18 : 0} y="43" text-anchor={node.column === hidden ? 'start' : 'middle'}>{refLabel(node)}</text>{/if}
+        </g>
+      </g>
+    {/each}
+    {#if head}
+      <g class="moves hero" style:transform="translate({xOf(head) - 8 * zoom}px,{yOf(head) - 16 * zoom - 9}px)">
+        <g style:transform="scale({zoom})">
+          <path d={spritePath('heroBody')} fill="currentColor" shape-rendering="crispEdges" />
+          <g class={{ floating: scene.graph.branch === null }}><path d={spritePath('heroHead')} fill="currentColor" shape-rendering="crispEdges" /></g>
+        </g>
+      </g>
+    {/if}
+  </svg>
+
+  {#each spots as { enemy, x, y } (enemy.id)}
+    <div class="spot" style:transform="translate({x}px,{y}px)">
+      {#key beat}
+        <div class={[enemy.id, { shaken: damage > 0, lunges: struck, fallen: enemy.beaten }]}>
+          <Sprite name={isSprite(enemy.id) ? enemy.id : 'mask'} size={zoom} />
+        </div>
+        {#if damage > 0}<span class="number hit" aria-hidden="true">-{damage}</span>{/if}
+        {#if healed > 0}<span class="number heal" aria-hidden="true">+{healed}</span>{/if}
+      {/key}
+    </div>
+  {/each}
+
+  {#each doors as door, i (door.branch)}
+    <button type="button" class="door" style:left="{doorX}px" style:top="{doorY(i)}px" onclick={() => ondoor(door.branch)}>
+      <span class={door.enemy}><Sprite name={isSprite(door.enemy) ? door.enemy : 'mask'} size={2} /></span>
+      <span><b>{door.branch}</b><span class="who">{door.name}</span></span>
+    </button>
+  {/each}
+
+  {#key beat}
+    {#if shout && head}<p class="shout" aria-hidden="true" style:left="{Math.min(Math.max(xOf(head), 90), width - 90)}px"><span>{shout}</span></p>{/if}
+  {/key}
+</div>
+
+<style>
+  .lamp path {
+    fill: var(--bone);
+    opacity: 0.045;
+  }
+  .field {
+    position: relative;
+    min-width: 0;
+  }
+  svg {
+    display: block;
+    overflow: visible;
+  }
+  .moves {
+    transition: transform 200ms ease-out;
+  }
+  .link {
+    fill: none;
+    stroke: var(--dust);
+    stroke-width: 2;
+  }
+  .other {
+    stroke: var(--frost);
+  }
+  .older,
+  .door-link {
+    stroke-dasharray: 4 4;
+  }
+  .commit {
+    fill: var(--night);
+    stroke: var(--bone);
+    stroke-width: 2;
+  }
+  .commit.head {
+    fill: var(--ember);
+    stroke: var(--ember);
+  }
+  .commit.enemy {
+    stroke: var(--bug);
+  }
+  text {
+    font: 14px var(--mono);
+    fill: var(--dust);
+  }
+  .ref {
+    fill: var(--bone);
+  }
+  .ref.here {
+    fill: var(--ember);
+  }
+  .hero {
+    color: var(--bone);
+  }
+  .drop {
+    animation: drop 240ms cubic-bezier(0.3, 0, 0.6, 1);
+  }
+  .floating {
+    animation: bob 1.6s ease-in-out infinite;
+  }
+  .spot {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transition: transform 200ms ease-out;
+  }
+  .shaken {
+    animation: shake 200ms 300ms steps(4);
+  }
+  .lunges {
+    animation: lunge 260ms ease-in-out;
+  }
+  .fallen {
+    animation: fall 400ms 500ms ease-in both;
+  }
+  .number {
+    position: absolute;
+    left: 50%;
+    top: -14px;
+    font: 33px/1 var(--pixel);
+    opacity: 0;
+    animation: rise 900ms 300ms ease-out;
+    white-space: nowrap;
+  }
+  .hit {
+    color: var(--bug);
+  }
+  .heal {
+    color: var(--moss);
+  }
+  .shout {
+    position: absolute;
+    top: 0;
+    margin: 0;
+  }
+  .shout span {
+    display: block;
+    max-width: 180px;
+    padding: 2px 8px;
+    border: 2px solid var(--bone);
+    background: var(--night);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transform: translateX(-50%);
+    opacity: 0;
+    animation: shout 1200ms ease-out;
+  }
+  .door {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 64px;
+    padding: 6px 10px 6px 6px;
+    border: 2px solid var(--line);
+    background: var(--slab);
+    text-align: left;
+    white-space: nowrap;
+  }
+  .door:hover {
+    border-color: var(--ember);
+  }
+  .door > span:last-child {
+    display: grid;
+  }
+  .door b {
+    font-weight: 400;
+  }
+  .who {
+    color: var(--dust);
+  }
+  @keyframes drop {
+    from {
+      transform: translateY(-70px);
+      opacity: 0;
+    }
+  }
+  @keyframes bob {
+    0%,
+    100% {
+      transform: translateY(-3px);
+    }
+    50% {
+      transform: translateY(-5px);
+    }
+  }
+  @keyframes shake {
+    25% {
+      transform: translateX(-4px);
+    }
+    75% {
+      transform: translateX(4px);
+    }
+  }
+  @keyframes lunge {
+    50% {
+      transform: translateX(-16px);
+    }
+  }
+  @keyframes fall {
+    to {
+      transform: translateY(24px);
+      opacity: 0;
+    }
+  }
+  @keyframes rise {
+    0% {
+      transform: translate(-50%, 12px);
+      opacity: 1;
+    }
+    70% {
+      opacity: 1;
+    }
+    100% {
+      transform: translate(-50%, -14px);
+      opacity: 0;
+    }
+  }
+  @keyframes shout {
+    0% {
+      transform: translate(-50%, 10px);
+      opacity: 0;
+    }
+    15%,
+    80% {
+      transform: translate(-50%, 0);
+      opacity: 1;
+    }
+  }
+  @keyframes appear {
+    0%,
+    80% {
+      opacity: 1;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .moves,
+    .spot {
+      transition: none;
+    }
+    .drop,
+    .floating,
+    .shaken,
+    .lunges {
+      animation: none;
+    }
+    .floating {
+      transform: translateY(-4px);
+    }
+    .fallen {
+      animation: none;
+      opacity: 0.25;
+    }
+    .number,
+    .shout span {
+      transform: translateX(-50%);
+      animation: appear 1200ms linear;
+    }
+  }
+</style>

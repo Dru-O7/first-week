@@ -1,5 +1,6 @@
 export * from './types';
 export { closest } from './closest';
+export { shortHash } from './hash';
 export { COMMAND_NAMES, execute, executeWords } from './execute';
 export { ancestors, isAncestor, isConflictMarker, reachable } from './graph';
 export { commitById, commitChanges, commitElsewhere, createRepo, currentBranch, editFiles, headCommit, headId, headTree } from './repo';

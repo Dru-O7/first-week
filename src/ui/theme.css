@@ -83,3 +83,17 @@ button {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* Each enemy keeps its colour wherever it appears. */
+.slime {
+  color: var(--moss);
+}
+.gremlin {
+  color: var(--coin);
+}
+.imp {
+  color: var(--frost);
+}
+.mimic {
+  color: var(--ember);
+}

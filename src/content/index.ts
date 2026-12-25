@@ -1,1 +1,7 @@
-export {};
+export { CONTENT } from './enemies';
+export { DUCK_RULES, suggestMessage, whatComes } from './duck';
+export type { DuckRule } from './duck';
+export { explainProblem } from './errors';
+export type { Help, HelpContext } from './errors';
+export { GLOSSARY, MODE_TEXT, REAL_GIT, REFUSALS, SECRETS, describeMove, explainDeath } from './words';
+export type { MoveText } from './words';

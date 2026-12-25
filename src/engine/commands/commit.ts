@@ -1,10 +1,10 @@
 import { parseOptions } from '../options';
 import { matchAll } from '../pathspec';
-import { commitById, commitChanges, currentBranch, headCommit, headId, moveHead, storeCommit } from '../repo';
+import { commitById, currentBranch, headCommit, headId, moveHead, storeCommit } from '../repo';
 import { done, fail } from '../result';
 import { EMPTY_TREE, allPaths, conflictsOf, sameTree, statusOf, trackedPaths, withFiles } from '../trees';
 import type { Commit, ExecResult, Repo, Tree } from '../types';
-import { badOption, badPathspec, plural, stage, subject } from './shared';
+import { badOption, badPathspec, stage, subject } from './shared';
 import type { Command } from './shared';
 import { statusLines } from './status';
 
@@ -74,7 +74,7 @@ export function describeCommit(repo: Repo): readonly string[] {
   const head = headCommit(repo);
   const place = currentBranch(repo) ?? 'detached HEAD';
   const line = `[${place} ${head.id}] ${subject(head.message)}`;
-  return head.parents.length > 1 ? [line] : [line, ` ${plural(commitChanges(repo, head).length, 'file')} changed`];
+  return [line];
 }
 
 function reflogAction(repo: Repo, message: string, amend: boolean): string {

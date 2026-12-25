@@ -1,0 +1,358 @@
+import { CONTENT, MODE_TEXT, suggestMessage } from '../content/index';
+import { MAX_LINE, dispatch, preview, quoteWords, startRun, tokenize } from '../game/index';
+import type { Action, GameEvent, Mode, RunState } from '../game/index';
+import { NEW_PROFILE, SAVE_VERSION, decodeProfile, decodeRun, encodeRun } from './codec';
+import type { Profile, SavedRun } from './codec';
+import { hintFor } from './duck';
+import type { Hint } from './duck';
+import { describeEvents } from './log';
+import type { LogEntry, NewEntry } from './log';
+import { completions } from './lookups';
+import type { Completion } from './lookups';
+import type { Ports } from './ports';
+import { fightScene, runView } from './view';
+import type { RunView, Scene } from './view';
+
+const RUN_KEY = 'detached-head/run';
+const BACKUP_KEY = 'detached-head/run-backup';
+const PROFILE_KEY = 'detached-head/profile';
+const SEED = /^[A-Z0-9-]{1,16}$/;
+const MAX_LOG = 200;
+
+export interface DuckView {
+  readonly text: string;
+  readonly command: string | null; // shown as a button on the last step
+  readonly canAsk: boolean;
+}
+
+export interface AppView {
+  readonly screen: 'starting' | 'title' | 'run' | 'elsewhere';
+  readonly mode: Mode;
+  readonly textView: boolean;
+  readonly notice: string | null;
+  readonly run: RunView | null;
+  readonly saved: { readonly room: number; readonly hp: number } | null; // a run to go back to
+  readonly log: readonly LogEntry[];
+  readonly duck: DuckView;
+  readonly ghost: string | null;
+  readonly askMessage: { readonly suggestion: string } | null;
+  /** Goes up with every action. `events` and `finale` belong to that action. */
+  readonly beat: number;
+  readonly events: readonly GameEvent[];
+  readonly finale: Scene | null; // the fight that was just won
+}
+
+export interface Price {
+  readonly label: string;
+  readonly affordable: boolean;
+}
+
+/** Commands are counted by kind, so `git add fire/` and `git add guard/` teach the same thing. */
+function kindOf(line: string): string {
+  const tokens = tokenize(line);
+  const [git = '', name = '', option = ''] = (tokens.ok ? tokens.commands[0] : undefined) ?? [];
+  if (git !== 'git') return git;
+  if (name === 'add') return option === '.' ? 'add .' : 'add path';
+  return ['--staged', '-am'].includes(option) ? `${name} ${option}` : name;
+}
+
+export class App {
+  #view: AppView;
+  #run: RunState | null = null;
+  #commands: readonly string[] = [];
+  #log: readonly LogEntry[] = [];
+  #nextLog = 1;
+  #profile: Profile = NEW_PROFILE;
+  #duckLevel = 0;
+  #idle = false;
+  #hint: Hint | null = null;
+  #screen: AppView['screen'] = 'starting';
+  #notice: string | null = null;
+  #askWords: readonly string[] | null = null;
+  #beat = 0;
+  #events: readonly GameEvent[] = [];
+  #finale: Scene | null = null;
+  readonly #listeners = new Set<(view: AppView) => void>();
+
+  constructor(readonly ports: Ports) {
+    this.#view = this.#build();
+  }
+
+  get view(): AppView {
+    return this.#view;
+  }
+
+  subscribe(listener: (view: AppView) => void): () => void {
+    this.#listeners.add(listener);
+    listener(this.#view);
+    return () => this.#listeners.delete(listener);
+  }
+
+  async start(): Promise<void> {
+    if (!(await this.ports.lock.acquire())) {
+      this.#screen = 'elsewhere';
+      this.#publish();
+      return;
+    }
+    this.#profile = decodeProfile(this.ports.storage.read(PROFILE_KEY) ?? '') ?? NEW_PROFILE;
+    this.#loadRun();
+    this.#screen = 'title';
+    this.#publish();
+  }
+
+  #loadRun(): void {
+    const text = this.ports.storage.read(RUN_KEY);
+    if (text === null) return;
+    const saved = decodeRun(text);
+    if (saved) {
+      this.#run = saved.state;
+      this.#commands = saved.commands;
+      return;
+    }
+    this.ports.storage.write(BACKUP_KEY, text);
+    this.ports.storage.write(RUN_KEY, null);
+    this.#notice = "Your saved run couldn't be read, so it was set aside. You can start a new one.";
+  }
+
+  // ---- What the player can do ----
+
+  /** Enter, or the Run button. Empty input runs the ghost text. */
+  submit(text: string): void {
+    const line = text.trim() === '' ? (this.#view.ghost ?? '') : text.trim();
+    if (line === '' || this.#screen === 'elsewhere' || this.#screen === 'starting') return;
+    if (this.#screen === 'title') this.#submitTitle(line);
+    else if (this.#isOver() && /^(git )?init$/.test(line)) this.newRun();
+    else if (/^(git )?(help|--help)$/.test(line)) this.askDuck();
+    else if (!this.#asksForMessage(line)) this.#act({ type: 'line', text: line }, line);
+  }
+
+  #submitTitle(line: string): void {
+    const words = tokenize(line);
+    const plain = words.ok ? (words.commands[0] ?? []).join(' ').replace(/^git /, '') : '';
+    if (plain === 'init') this.newRun();
+    else if (this.#canResume() && /^(switch|checkout) -$/.test(plain)) this.resume();
+    else {
+      this.#notice = 'There is no repository here yet. `git init` makes one.';
+      this.#publish();
+    }
+  }
+
+  newRun(): void {
+    const requested = this.ports.seeds.requested();
+    const seed = requested !== null && SEED.test(requested) ? requested : this.ports.seeds.random();
+    const { state, events } = startRun(CONTENT, seed, this.#profile.mode);
+    this.#commands = [];
+    this.#log = [];
+    this.#notice = null;
+    this.#screen = 'run';
+    this.#add([{ prompt: '$', line: 'git init', output: ['Initialized empty Git repository in /dungeon/.git/'], tone: 'ok', help: null }]);
+    this.#apply(state, events);
+  }
+
+  resume(): void {
+    if (!this.#canResume()) return;
+    this.#screen = 'run';
+    this.#notice = null;
+    if (this.#log.length === 0) this.#add([{ prompt: '', line: '', output: ['Welcome back. Everything is where you left it.'], tone: 'game', help: null }]);
+    this.#publish();
+  }
+
+  /** Back to the title screen. The run stays saved. */
+  leave(): void {
+    this.#screen = 'title';
+    this.#askWords = null;
+    this.#publish();
+  }
+
+  endTurn(): void {
+    if (this.#screen === 'run') this.#act({ type: 'end-turn' }, 'end');
+  }
+
+  undo(): void {
+    if (this.#screen === 'run') this.#act({ type: 'undo' }, null);
+  }
+
+  /** Each press goes one step further: what's coming, which command helps, then the command itself. */
+  askDuck(): void {
+    this.#duckLevel = Math.min(3, Math.max(this.#duckLevel, this.#duckStart()) + 1);
+    this.#publish();
+  }
+
+  /** The player hasn't typed for ten seconds. */
+  idle(): void {
+    if (this.#idle || this.#screen !== 'run') return;
+    this.#idle = true;
+    this.#publish();
+  }
+
+  answerMessage(message: string | null): void {
+    const words = this.#askWords;
+    this.#askWords = null;
+    if (words === null || message === null) this.#publish();
+    else {
+      const line = quoteWords([...words, '-m', message.trim()]);
+      this.#act({ type: 'line', text: line }, line);
+    }
+  }
+
+  setMode(mode: Mode): void {
+    this.#profile = { ...this.#profile, mode };
+    this.#saveProfile();
+    this.#publish();
+  }
+
+  setTextView(textView: boolean): void {
+    this.#profile = { ...this.#profile, textView };
+    this.#saveProfile();
+    this.#publish();
+  }
+
+  complete(input: string): readonly Completion[] {
+    if (this.#screen === 'title') return 'git init'.startsWith(input) ? [{ label: 'git init', text: 'git init' }] : [];
+    return this.#run ? completions(this.#run, input) : [];
+  }
+
+  /** What a line would cost, without running it for real. */
+  price(input: string): Price | null {
+    const line = input.trim() === '' ? this.#view.ghost : input;
+    if (!this.#run || this.#run.phase.kind !== 'fight' || this.#screen !== 'run' || !line || line.length > MAX_LINE) return null;
+    const priced = this.#wouldAsk(line) ? `${line} -m "x"` : line;
+    const { cost, blockedBy } = preview(CONTENT, this.#run, priced);
+    if (blockedBy !== null) return { label: 'no focus left', affordable: false };
+    return { label: cost === 0 ? 'free' : `${cost} focus`, affordable: true };
+  }
+
+  /** Everything needed to replay the run. Contains no personal data. */
+  copyReport(): Promise<boolean> {
+    if (!this.#run) return Promise.resolve(false);
+    const { seed, mode } = this.#run;
+    return this.ports.clipboard.copy(JSON.stringify({ game: 'Detached HEAD', version: SAVE_VERSION, seed, mode, commands: this.#commands }));
+  }
+
+  // ---- Inside ----
+
+  #isOver(): boolean {
+    return this.#screen === 'run' && (this.#run?.phase.kind === 'dead' || this.#run?.phase.kind === 'cleared');
+  }
+
+  #canResume(): boolean {
+    return this.#run !== null && (this.#run.phase.kind === 'fight' || this.#run.phase.kind === 'fork');
+  }
+
+  /** True for a plain `git commit` that would work if it had a message. */
+  #wouldAsk(line: string): boolean {
+    const tokens = tokenize(line);
+    const words = tokens.ok && tokens.commands.length === 1 ? (tokens.commands[0] ?? []) : [];
+    const rest = words[0] === 'git' ? words.slice(1) : words;
+    if (rest[0] !== 'commit' || !this.#run || this.#run.phase.kind !== 'fight' || this.#run.phase.fight.repo.inProgress) return false;
+    const plain = rest.slice(1).every((word) => word === '-a' || word === '--all' || !word.startsWith('-'));
+    return plain && preview(CONTENT, this.#run, `${line} -m "x"`).ok;
+  }
+
+  #asksForMessage(line: string): boolean {
+    if (!this.#wouldAsk(line)) return false;
+    const tokens = tokenize(line);
+    this.#askWords = tokens.ok ? (tokens.commands[0] ?? []) : [];
+    this.#publish();
+    return true;
+  }
+
+  #act(action: Action, line: string | null): void {
+    if (!this.#run) return;
+    this.#commands = [...this.#commands, line ?? 'undo'];
+    this.#askWords = null;
+    const { state, events } = dispatch(CONTENT, this.#run, action);
+    if (line !== null) this.#countUse(events);
+    this.#add(describeEvents(state, events));
+    this.#apply(state, events);
+  }
+
+  #countUse(events: readonly GameEvent[]): void {
+    const usage = new Map(this.#profile.usage);
+    for (const event of events) {
+      const kind = event.type === 'command' && event.ok ? kindOf(event.line) : event.type === 'turn-ended' ? 'end' : null;
+      if (kind !== null) usage.set(kind.slice(0, 40), (usage.get(kind) ?? 0) + 1);
+    }
+    this.#profile = { ...this.#profile, usage: [...usage] };
+    this.#saveProfile();
+  }
+
+  #apply(state: RunState, events: readonly GameEvent[]): void {
+    const won = events.find((event) => event.type === 'won');
+    this.#run = state;
+    this.#finale = won ? fightScene(state, won.fight) : null;
+    this.#events = events;
+    this.#beat += 1;
+    this.#duckLevel = 0;
+    this.#idle = false;
+    const saved: SavedRun = { state, commands: this.#commands };
+    if (!this.ports.storage.write(RUN_KEY, encodeRun(saved))) this.#notice = STORAGE_BLOCKED;
+    this.#publish();
+  }
+
+  #saveProfile(): void {
+    if (!this.ports.storage.write(PROFILE_KEY, JSON.stringify(this.#profile))) this.#notice = STORAGE_BLOCKED;
+  }
+
+  #add(entries: readonly NewEntry[]): void {
+    const numbered = entries.map((entry, i) => ({ ...entry, id: this.#nextLog + i, beat: this.#beat + 1 }));
+    this.#nextLog += entries.length;
+    this.#log = [...this.#log, ...numbered].slice(-MAX_LOG);
+  }
+
+  #isNew(hint: Hint): boolean {
+    const used = this.#profile.usage.find(([kind]) => kind === kindOf(hint.command))?.[1] ?? 0;
+    return used < 2;
+  }
+
+  /** In Guided the Duck speaks first: the reason for a command that's still new, or what's coming next. */
+  #duckStart(): number {
+    if (this.#run?.mode !== 'guided') return 0;
+    return this.#hint && (this.#hint.urgent || this.#isNew(this.#hint) || this.#idle) ? 2 : 1;
+  }
+
+  #duck(): DuckView {
+    const hint = this.#hint;
+    if (!hint) return { text: '', command: null, canAsk: false };
+    const level = Math.max(this.#duckLevel, this.#duckStart());
+    if (level === 0) return { text: 'Stuck? Ask me.', command: null, canAsk: true };
+    return { text: level === 1 ? hint.coming : hint.say, command: level === 3 ? hint.command : null, canAsk: level < 3 };
+  }
+
+  #ghost(): string | null {
+    if (this.#screen === 'title') return this.#canResume() ? 'git switch -' : 'git init';
+    if (this.#isOver()) return 'git init';
+    if (this.#screen !== 'run' || this.#run?.mode !== 'guided' || !this.#hint) return null;
+    return this.#isNew(this.#hint) || this.#idle ? this.#hint.command : null;
+  }
+
+  #build(): AppView {
+    const run = this.#run;
+    this.#hint = run && this.#screen === 'run' ? hintFor(run) : null;
+    const shown = run && this.#screen === 'run' ? runView(run) : null;
+    return {
+      screen: this.#screen,
+      mode: this.#profile.mode,
+      textView: this.#profile.textView,
+      notice: this.#notice,
+      run: shown,
+      saved: run && this.#canResume() ? { room: run.beaten.length + 1, hp: run.hp } : null,
+      log: this.#log,
+      duck: this.#duck(),
+      ghost: this.#ghost(),
+      askMessage: this.#askWords ? { suggestion: suggestMessage(run?.commits.length ?? 0) } : null,
+      beat: this.#beat,
+      events: this.#events,
+      finale: this.#finale,
+    };
+  }
+
+  #publish(): void {
+    this.#view = this.#build();
+    for (const listener of this.#listeners) listener(this.#view);
+  }
+}
+
+const STORAGE_BLOCKED = "This browser isn't letting the game save, so progress won't be kept.";
+
+export const MODE_LIST = (['guided', 'standard', 'hard'] as const).map((id) => ({ id, ...MODE_TEXT[id] }));

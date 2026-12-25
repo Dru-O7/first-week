@@ -1,0 +1,315 @@
+<script lang="ts">
+  import type { App, AppView, FileFact, RunView } from '../app/index';
+  import Battlefield from './Battlefield.svelte';
+  import CommandBar from './CommandBar.svelte';
+  import Dialog from './Dialog.svelte';
+  import Duck from './Duck.svelte';
+  import Ending from './Ending.svelte';
+  import EnemyPanel from './EnemyPanel.svelte';
+  import Menu from './Menu.svelte';
+  import MessageBox from './MessageBox.svelte';
+  import Output from './Output.svelte';
+  import Sprite from './Sprite.svelte';
+  import TextView from './TextView.svelte';
+  import Trays from './Trays.svelte';
+  import { time } from './ui.svelte';
+  import { plain } from './words';
+
+  let { app, view, run }: { app: App; view: AppView; run: RunView } = $props();
+
+  let text = $state('');
+  let bar = $state<CommandBar>();
+  let open = $state<'menu' | 'log' | null>(null);
+  let screenHeight = $state(0);
+
+  // The winning blow plays on the old battlefield for a moment. Typing or tapping skips ahead.
+  let doneWith = $state(-1);
+  const finale = $derived(view.finale && doneWith !== view.beat ? view.finale : null);
+  const scene = $derived(finale ?? run.scene);
+  $effect(() => {
+    if (!view.finale) return;
+    const { beat } = view;
+    const timer = setTimeout(() => (doneWith = beat), time(1300));
+    return () => clearTimeout(timer);
+  });
+  const skip = (): void => {
+    if (view.finale) doneWith = view.beat;
+  };
+
+  // In Guided, ten quiet seconds bring the ghost text back.
+  $effect(() => {
+    void view.beat;
+    void text;
+    const timer = setTimeout(() => app.idle(), 10_000);
+    return () => clearTimeout(timer);
+  });
+
+  // Phones shrink the visual viewport when the keyboard opens. Follow it, so the input stays above the keyboard.
+  $effect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const follow = (): void => {
+      screenHeight = viewport.height;
+    };
+    follow();
+    viewport.addEventListener('resize', follow);
+    return () => viewport.removeEventListener('resize', follow);
+  });
+
+  const TAKES_PATHS = /^(git )?(add|restore( --staged)?|diff( --staged)?|rm|checkout( --(ours|theirs))?) /;
+
+  /** Tapping a card writes the command for it, or adds the card to the command being written. */
+  function pick(file: FileFact): void {
+    if (TAKES_PATHS.test(text)) {
+      const words = text.trim().split(/\s+/);
+      const next = words.includes(file.path) ? words.filter((word) => word !== file.path) : [...words, file.path];
+      bar?.fill(`${next.join(' ')} `);
+    } else {
+      bar?.fill(file.state === 'staged' ? `git restore --staged ${file.path}` : `git add ${file.path}`);
+    }
+  }
+
+  const events = $derived(view.events);
+  const hurt = $derived(events.some((event) => (event.type === 'strike' || event.type === 'bug-pain') && event.amount > 0));
+  const flicker = $derived(events.some((event) => event.type === 'secret' && event.secret === 'rm-rf'));
+
+  const spoken = $derived.by(() => {
+    const last = view.log.at(-1)?.beat;
+    const said = view.log.filter((entry) => entry.beat === last).flatMap((entry) => [...entry.output, entry.help?.say ?? '']);
+    const next = run.scene.kind === 'fight' && run.phase === 'fight' ? run.scene.enemies.map((e) => `${e.name}, HP ${e.hp}. Next: ${e.move.label}. ${e.move.effect}`) : [];
+    return plain([...said, ...next, run.ending?.why.join(' ') ?? ''].filter(Boolean).join(' '));
+  });
+</script>
+
+<svelte:window onpointerdown={skip} onkeydown={skip} />
+
+<div class={['game', { flicker }]} style:height={screenHeight > 0 ? `${screenHeight}px` : '100dvh'}>
+  <header>
+    <h1 class="sr-only">Detached HEAD</h1>
+    {#key hurt ? view.beat : 0}
+      <span class={['stat', 'hp', { hurt }]}><Sprite name="heart" /><span><span class="word">HP&nbsp;</span>{run.hp}/{run.maxHp}</span></span>
+    {/key}
+    {#if run.phase === 'fight'}
+      <span class="stat focus"><Sprite name="focus" /><span>Focus {run.focus}/{run.maxFocus}</span></span>
+      {#if scene.kind === 'fight' && scene.block > 0}<span class="stat block"><Sprite name="guard" /><span><span class="word">Block&nbsp;</span>{scene.block}</span></span>{/if}
+    {/if}
+    <span class={['stat', 'room', { fighting: run.phase === 'fight' }]}>Room {run.room}/{run.rooms}</span>
+    <button type="button" class="menu" onclick={() => (open = 'menu')}>Menu</button>
+  </header>
+
+  <main>
+    <div class={['stage', { fight: scene.kind === 'fight', over: run.ending !== null && !finale }]}>
+      {#if view.textView}
+        <TextView {scene} ondoor={(branch) => bar?.fill(`git switch ${branch}`)} />
+      {:else}
+        <Battlefield {scene} {events} beat={view.beat} ondoor={(branch) => bar?.fill(`git switch ${branch}`)} />
+      {/if}
+      {#if scene.kind === 'fight'}
+        <div class="enemies">
+          {#each scene.enemies as enemy (enemy.id)}<EnemyPanel {enemy} over={run.ending !== null} />{/each}
+          {#if run.bugPain > 0}<p class="pain">A bug in your current commit costs {run.bugPain} HP a turn.</p>{/if}
+        </div>
+      {/if}
+    </div>
+    {#if run.ending && !finale}
+      <Ending ending={run.ending} onagain={() => app.newRun()} />
+    {:else if run.phase === 'fight'}
+      <Trays {run} onpick={pick} onside={(file, side) => bar?.fill(`git checkout --${side} ${file.path}`)} />
+    {/if}
+  </main>
+
+  <footer>
+    {#if view.notice}<p class="notice">{view.notice}</p>{/if}
+    {#if !run.ending}
+      <Output log={view.log} onfix={(command) => bar?.fill(command)} onopen={() => (open = 'log')} />
+      <Duck duck={view.duck} onask={() => app.askDuck()} onuse={(command) => bar?.fill(command)} />
+    {/if}
+    <CommandBar bind:this={bar} {app} {view} bind:text />
+  </footer>
+  <p class="sr-only" aria-live="polite">{spoken}</p>
+</div>
+
+{#if open === 'menu'}<Menu {app} {view} onclose={() => (open = null)} />{/if}
+{#if open === 'log'}
+  <Dialog title="Log" onclose={() => (open = null)}>
+    <div class="log">
+      {#each view.log as entry (entry.id)}
+        {#if entry.line}<p class={['typed', { enemy: entry.tone === 'enemy' }]}>{entry.prompt} {entry.line}</p>{/if}
+        {#each entry.output as line, i (i)}<p class={entry.tone}>{line}</p>{/each}
+        {#if entry.help}<p>{plain(entry.help.say)}</p>{/if}
+      {/each}
+    </div>
+  </Dialog>
+{/if}
+{#if view.askMessage}<MessageBox suggestion={view.askMessage.suggestion} onanswer={(message) => app.answerMessage(message)} />{/if}
+
+<style>
+  .game {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    max-width: 1280px;
+    margin: 0 auto;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    padding: 4px 16px;
+    border-bottom: 2px solid var(--line);
+  }
+  .stat {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+  }
+  .hp {
+    color: var(--bug);
+  }
+  .focus {
+    color: var(--coin);
+  }
+  .block {
+    color: var(--moss);
+  }
+  .stat > span {
+    color: var(--bone);
+  }
+  .room {
+    margin-left: auto;
+    color: var(--dust);
+  }
+  .menu {
+    min-height: 44px;
+    padding: 0 12px;
+    border: 0;
+    background: none;
+    text-decoration: underline;
+  }
+  main {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 0;
+    padding: 12px 16px;
+    overflow: hidden auto;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='64' shape-rendering='crispEdges'%3E%3Cpath fill='%231d2027' d='M0 0h96v4H0zM0 32h96v4H0zM24 4h4v28h-4zM72 36h4v28h-4z'/%3E%3C/svg%3E");
+  }
+  .stage.fight {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 300px;
+    gap: 16px;
+  }
+  .stage {
+    flex: none;
+    margin-block: auto;
+  }
+  .enemies {
+    position: relative;
+    display: grid;
+    align-content: start;
+    gap: 8px;
+  }
+  .pain {
+    color: var(--bug);
+  }
+  footer {
+    display: grid;
+    gap: 8px;
+    padding: 10px 16px 12px;
+    border-top: 2px solid var(--line);
+    max-height: 70vh;
+    overflow-y: auto;
+  }
+  .notice {
+    color: var(--coin);
+  }
+  .log {
+    display: grid;
+    gap: 2px;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  .log .typed {
+    margin-top: 8px;
+    color: var(--ember);
+  }
+  .log .error,
+  .log .enemy {
+    color: var(--bug);
+  }
+  .hurt {
+    animation: hurt 260ms steps(4);
+  }
+  .flicker {
+    animation: flicker 900ms steps(2);
+  }
+  @keyframes hurt {
+    25% {
+      transform: translateX(-4px);
+    }
+    75% {
+      transform: translateX(4px);
+    }
+  }
+  @keyframes flicker {
+    30%,
+    70% {
+      opacity: 0.35;
+    }
+    50% {
+      opacity: 1;
+    }
+  }
+  @media (max-width: 719px) {
+    header {
+      gap: 12px;
+      padding: 0 8px;
+    }
+    .stat {
+      gap: 5px;
+    }
+    .word {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    main {
+      gap: 6px;
+      padding: 6px 8px;
+    }
+    .stage.fight {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 4px;
+    }
+    .enemies {
+      order: -1;
+    }
+    .stage {
+      margin-block: 0;
+    }
+    .stage.over,
+    .room.fighting {
+      display: none;
+    }
+    .menu {
+      padding: 0 4px;
+    }
+    .room.fighting + .menu {
+      margin-left: auto;
+    }
+    footer {
+      gap: 6px;
+      padding: 6px 8px 8px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .hurt,
+    .flicker {
+      animation: none;
+    }
+  }
+</style>
