@@ -4,6 +4,8 @@ A small, funny browser game that teaches Git and GitHub to people who have never
 
 You're the new hire at a tiny startup that makes a plant-watering app. Your coworkers send you tasks, and you solve them with real Git commands and a practice GitHub page. By the end you can put a project of your own on GitHub.
 
+**[Play it in your browser](https://dru-o7.github.io/first-week/)**, on a laptop or a phone.
+
 ## What you learn
 
 | Day | You learn to | With |
@@ -36,7 +38,7 @@ npm run dev
 
 Then open the address it prints.
 
-To put it online, run `npm run build` and upload the `dist/` folder to any host for static files.
+Every change to `main` goes online by itself once the tests pass, through GitHub Pages. To host it somewhere else, run `npm run build` and upload the `dist/` folder.
 
 ## Work on it
 
