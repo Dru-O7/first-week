@@ -1,10 +1,10 @@
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { split } from '../../src/git/index';
-import { COMMANDS, LEVELS, matches } from '../../src/guide/commands';
+import { COMMANDS, TOPICS, matches } from '../../src/guide/commands';
 import type { Command, Scene } from '../../src/guide/commands';
 import { draw } from '../../src/guide/graph';
 import type { Graph } from '../../src/guide/graph';
@@ -31,7 +31,7 @@ class Lab {
     const env: NodeJS.ProcessEnv = { PATH: process.env['PATH'], HOME: this.#root, LC_ALL: 'C', TZ: 'UTC', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_EDITOR: 'true', GIT_AUTHOR_NAME: who, GIT_COMMITTER_NAME: who, GIT_AUTHOR_EMAIL: 'x@example.com', GIT_COMMITTER_EMAIL: 'x@example.com', GIT_AUTHOR_DATE: day, GIT_COMMITTER_DATE: day, GIT_CONFIG_COUNT: String(Object.keys(settings).length), ...more };
     for (const [i, [key, value]] of Object.entries(settings).entries()) Object.assign(env, { [`GIT_CONFIG_KEY_${i}`]: key, [`GIT_CONFIG_VALUE_${i}`]: value });
     const { status, stdout, stderr } = spawnSync('git', split(line).words.slice(1), { cwd, env, encoding: 'utf8' });
-    return { ok: status === 0, out: stdout + stderr };
+    return { ok: status === 0, out: (stdout + stderr).replaceAll(`${this.#server}/`, 'https://github.com/you/') };
   }
   must(line: string, more: Record<string, string> = {}): string {
     const { ok, out } = this.git(line, more);
@@ -102,6 +102,25 @@ class Lab {
     this.save('Add page');
     if (changed) this.write('page.html', PAGE[0] + PAGE[1]);
   }
+  /** main has C and search has D, and both changed the same line. */
+  clash(): void {
+    this.must('git init');
+    this.dots('A');
+    this.write('page.html', '<p>Water me</p>\n');
+    this.save('B');
+    this.must('git switch -c search');
+    this.write('page.html', '<p>Water me weekly</p>\n');
+    this.save('D');
+    this.must('git switch main');
+    this.write('page.html', '<p>Water me daily</p>\n');
+    this.save('C');
+  }
+  read(name: string): string {
+    return readFileSync(join(this.me, name), 'utf8');
+  }
+  has(name: string): boolean {
+    return existsSync(join(this.me, name));
+  }
   edit(name: string): void {
     appendFileSync(join(this.me, name), 'more\n');
   }
@@ -131,7 +150,8 @@ class Lab {
     if (!status.ok) return ['not watched'];
     const cards = status.out.split('\n').filter(Boolean).flatMap((line) => {
       const [staged = ' ', folder = ' ', name] = [line[0], line[1], line.slice(3)];
-      const is = (letter: string): string => (letter === 'A' || letter === '?' ? 'new' : 'changed');
+      if (staged === 'U') return [`${name} folder conflict`];
+      const is = (letter: string): string => (letter === 'A' || letter === '?' ? 'new' : letter === 'D' ? 'removed' : 'changed');
       return [...(folder === ' ' ? [] : [`${name} folder ${is(folder)}`]), ...(staged === ' ' || staged === '?' ? [] : [`${name} staged ${is(staged)}`])];
     });
     const stash = this.git('git stash show --name-only');
@@ -152,8 +172,53 @@ interface Try {
   /** The real name of a commit that is drawn with a letter. */
   readonly alias?: Readonly<Record<string, string>>;
   readonly more?: Record<string, string>;
+  /** Tries the other lines of the command, and what its instructions promise. */
+  readonly then?: (lab: Lab, command: Command) => void;
 }
+const NEW_HOME = { GIT_CONFIG_GLOBAL: join(tmpdir(), `first-week-config-${process.pid}`), GIT_CONFIG_COUNT: '0' };
 const TRIES: Readonly<Record<string, Try>> = {
+  config: {
+    start: () => {},
+    more: NEW_HOME,
+    then: (lab, { also = [], says = [] }) => {
+      const out = also.map(({ line }) => lab.must(plainLine(line), NEW_HOME)).join('');
+      rmSync(NEW_HOME.GIT_CONFIG_GLOBAL);
+      expect(out).toBe(`${says.join('\n')}\n`);
+    },
+  },
+  gitignore: {
+    start: (lab) => { lab.must('git init'); lab.write('.env', 'KEY=1\n'); lab.write('page.html', PAGE[0]); },
+    then: (lab) => {
+      for (const name of ['.DS_Store', 'debug.log']) expect(lab.git(`git check-ignore ${name}`).ok, name).toBe(true);
+      mkdirSync(join(lab.me, 'node_modules'));
+      expect(lab.git('git check-ignore node_modules').ok).toBe(true);
+      expect(lab.git('git check-ignore page.html').ok).toBe(false);
+      lab.must('git add .gitignore');
+      lab.must('git commit -m "Add gitignore"');
+    },
+  },
+  untrack: { start: (lab) => { lab.must('git init'); lab.write('.env', 'KEY=1\n'); lab.save('Oops'); }, then: (lab) => { expect(lab.has('.env')).toBe(true); lab.must('git commit -m "Untrack"'); expect(lab.must('git show HEAD~1:.env')).toBe('KEY=1\n'); } },
+  clean: { start: (lab) => { lab.page(); lab.write('new.html', 'n\n'); }, then: (lab, { also = [] }) => { expect(lab.has('new.html')).toBe(true); lab.must(also[0]?.line ?? ''); expect([lab.has('new.html'), lab.has('page.html')]).toEqual([false, true]); } },
+  'merge-abort': { start: (lab) => { lab.clash(); lab.git('git merge search'); } },
+  remotes: { start: (lab) => lab.shared('A') },
+  'log-short': { start: (lab) => lab.story() },
+  'rebase-continue': {
+    start: (lab) => { lab.clash(); lab.must('git switch search'); lab.git('git rebase main'); lab.write('page.html', '<p>Both</p>\n'); lab.must('git add page.html'); },
+    then: (_, { also = [], before }) => {
+      const other = new Lab();
+      try {
+        other.clash();
+        other.must('git switch search');
+        const was = other.graph('me', {});
+        other.git('git rebase main');
+        check(other, { ...before }, {});
+        other.must(also[0]?.line ?? '');
+        expect(other.graph('me', {})).toEqual(was);
+      } finally {
+        other.remove();
+      }
+    },
+  },
   init: { start: (lab) => lab.write('page.html', PAGE[0]) },
   clone: { start: (lab) => { lab.shared('AB'); rmSync(lab.me, { recursive: true }); mkdirSync(lab.me); }, line: () => `git clone ${ADDRESS} .` },
   status: { start: (lab) => { lab.story(); lab.write('page.html', PAGE[0] + PAGE[2]); lab.write('new.html', 'n\n'); } },
@@ -166,7 +231,24 @@ const TRIES: Readonly<Record<string, Try>> = {
   unstage: { start: (lab) => { lab.page(); lab.must('git add page.html'); } },
   branch: { start: (lab) => lab.start('AB') },
   switch: { start: (lab) => { lab.fork(); lab.must('git switch search'); } },
-  merge: { start: (lab) => lab.fork(), alias: { M: "Merge branch 'search'" } },
+  merge: {
+    start: (lab) => lab.fork(),
+    alias: { M: "Merge branch 'search'" },
+    then: (_, { how }) => {
+      // The conflict in the instructions is what Git really writes, and the steps solve it.
+      const other = new Lab();
+      try {
+        other.clash();
+        expect(other.git('git merge search').ok).toBe(false);
+        expect(other.read('page.html')).toBe(`${how?.file?.join('\n')}\n`);
+        other.write('page.html', '<p>Water me daily</p>\n');
+        other.must('git add page.html');
+        other.must('git commit');
+      } finally {
+        other.remove();
+      }
+    },
+  },
   'merge-fast': { start: (lab) => { lab.start('AB'); lab.must('git switch -c search'); lab.dots('DE'); lab.must('git switch main'); } },
   remote: { start: (lab) => { lab.start('AB'); lab.hub(); }, line: () => `git remote add origin ${ADDRESS}` },
   'push-first': { start: (lab) => { lab.start('AB'); lab.hub(); lab.must(`git remote add origin ${ADDRESS}`); } },
@@ -194,7 +276,16 @@ const TRIES: Readonly<Record<string, Try>> = {
   'old-file': { start: (lab) => { lab.page(); lab.save('Add text'); } },
   blame: { start: (lab) => lab.story() },
   detach: { start: (lab) => lab.start('ABC'), line: (lab) => `git switch --detach ${lab.id('B')}` },
-  bisect: { start: (lab) => { lab.start('A'); lab.must('git tag v1.0'); lab.dots('BCDE'); } },
+  bisect: {
+    start: (lab) => { lab.start('A'); lab.must('git tag v1.0'); lab.dots('BCDE'); },
+    then: (lab, { also = [] }) => {
+      const [good = '', bad = '', reset = ''] = also.map(({ line }) => line);
+      lab.must(good); // C works
+      expect(lab.must(bad)).toContain('is the first bad commit'); // D doesn't
+      lab.must(reset);
+      expect(lab.must('git symbolic-ref --short HEAD')).toBe('main\n');
+    },
+  },
 };
 
 /** A drawn graph in the same words. A copied commit has the message of the old one, so both lose their dash. */
@@ -224,7 +315,8 @@ function check(now: Lab, scene: Scene, names: Readonly<Record<string, string>>):
   if (scene.files) {
     const { cards, watched } = scene.files;
     // A saved file has nothing left to report. It has to be in the last commit.
-    expect(now.cards()).toEqual(watched ? cards.filter(({ at }) => at !== 'commits').map(({ name, at, is }) => `${name} ${at} ${is}`).sort() : ['not watched']);
+    expect(now.cards()).toEqual(watched ? cards.filter(({ at, is }) => at !== 'commits' && is !== 'ignored').map(({ name, at, is }) => `${name} ${at} ${is}`).sort() : ['not watched']);
+    for (const { name } of cards.filter(({ is }) => is === 'ignored')) expect(now.git(`git check-ignore ${name}`).ok && now.has(name)).toBe(true);
     for (const { name } of cards.filter(({ at }) => at === 'commits')) expect(now.must('git show --name-only --format=')).toContain(name);
   }
 }
@@ -234,17 +326,25 @@ describe('the pictures are true', () => {
     expect(COMMANDS.map(({ id }) => id).sort()).toEqual(Object.keys(TRIES).sort());
     for (const { id, before, after, says } of COMMANDS) expect(says ? !before && !after : before && after, id).toBeTruthy();
   });
-  test.each(COMMANDS.map((command): [string, Command] => [command.id, command]))('%s', (id, { line, before, after, says }) => {
-    const { start, line: real, alias = {}, more } = TRIES[id] as Try;
+  test.each(COMMANDS.map((command): [string, Command] => [command.id, command]))('%s', (id, command) => {
+    const { line, before, after, says, makes, also } = command;
+    const { start, line: real, alias = {}, more, then } = TRIES[id] as Try;
+    expect(also === undefined || then !== undefined, 'the other lines need a test too').toBe(true);
     lab = new Lab();
     start(lab);
     if (before) check(lab, before, alias);
+    if (makes) {
+      lab.write(line, `${makes.join('\n')}\n`);
+      if (after) check(lab, after, alias);
+      then?.(lab, command);
+      return;
+    }
     const typed = real?.(lab) ?? plainLine(line);
     // What was put in still is the command on the page.
     expect(typed.startsWith(plainLine(line.split('{')[0] ?? '').trim())).toBe(true);
     const out = lab.must(typed, more);
     if (after) check(lab, after, alias);
-    if (says) {
+    if (says && id !== 'config') {
       const lines = out.split('\n');
       let from = 0;
       for (const shown of says) {
@@ -253,6 +353,7 @@ describe('the pictures are true', () => {
         from = found + 1;
       }
     }
+    then?.(lab, command);
   });
   test('commits that are drawn as lost are really out of reach, and nothing points to them', () => {
     for (const { id, before, after } of COMMANDS) for (const scene of [before, after]) for (const one of [scene?.graph, scene?.hub?.graph]) {
@@ -281,6 +382,8 @@ test('searching finds a command by what it does', () => {
   expect(found('undo commit')).toEqual(expect.arrayContaining(['revert', 'reset-soft', 'reset-hard']));
   expect(found('LOST')).toEqual(expect.arrayContaining(['reflog', 'rescue']));
   expect(found('git stash pop')).toContain('stash-pop');
+  expect(found('password')).toEqual(expect.arrayContaining(['gitignore', 'untrack']));
+  expect(found('squash')).toEqual(['squash']);
   expect(found('banana')).toEqual([]);
-  expect(LEVELS.map(({ id }) => id)).toEqual(['basic', 'intermediate', 'expert']);
+  expect(new Set([...TOPICS, ...COMMANDS].map(({ id }) => id)).size).toBe(TOPICS.length + COMMANDS.length); // they're all on one page
 });

@@ -148,7 +148,7 @@
   }
   .branch.on {
     background: var(--bright, var(--commits));
-    color: #fff;
+    color: var(--on-bright);
   }
   @media (max-width: 700px) {
     .message {

@@ -35,11 +35,11 @@
     overflow-wrap: anywhere;
   }
   .plus {
-    background: #d9f5e3;
-    color: #0f5130;
+    background: var(--good-pale);
+    color: var(--good);
   }
   .minus {
-    background: #ffe1de;
-    color: #8a1c17;
+    background: var(--bad-pale);
+    color: var(--bad);
   }
 </style>

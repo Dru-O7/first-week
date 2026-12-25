@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ThemeButton from './ThemeButton.svelte';
   let { sound, onsound, onsheet }: { sound: boolean; onsound: () => void; onsheet: () => void } = $props();
 </script>
 
@@ -13,6 +14,7 @@
       {#if sound}<path d="M16.5 9q2 3 0 6M19.5 6.5q4 5.5 0 11" fill="none" stroke="var(--folder)" stroke-width="2" stroke-linecap="round" />{:else}<path d="M17 9l5 6M22 9l-5 6" stroke="var(--soft)" stroke-width="2" stroke-linecap="round" />{/if}
     </svg>
   </button>
+  <span class="theme"><ThemeButton /></span>
 </div>
 
 <style>
@@ -33,7 +35,17 @@
     font-size: 15px;
     white-space: nowrap;
   }
+  .theme {
+    margin: -8px 0;
+  }
   @media (max-width: 700px) {
+    .theme {
+      margin: -5px 0 -19px;
+    }
+    /* During a task there's no room. The cheat sheet has this button too. */
+    :global(.desk) .theme {
+      display: none;
+    }
     button {
       justify-content: center;
       width: 32px;

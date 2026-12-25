@@ -73,11 +73,11 @@
   .merged-in {
     padding: 8px 12px;
     border-radius: 12px;
-    background: var(--github);
+    background: var(--github-bar);
     color: #fff;
     font-weight: 600;
   }
   .merged-in code {
-    background: #5631a6;
+    background: #4a2f8c;
   }
 </style>

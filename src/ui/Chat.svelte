@@ -77,7 +77,7 @@
     align-items: baseline;
     padding: 9px 16px;
     border-radius: 12px;
-    background: var(--ink);
+    background: var(--bar);
     color: #fff;
     font-size: 20px;
   }
@@ -86,17 +86,17 @@
     color: #ffd166;
   }
   .goal :global(code) {
-    background: #46424f;
+    background: var(--bar-code);
   }
   .learned {
-    background: var(--commits);
+    background: var(--learned);
     animation: pop 260ms ease-out;
   }
   .learned b {
     color: #fff;
   }
   .learned :global(code) {
-    background: #0f5a36;
+    background: var(--learned-code);
   }
   @keyframes pop {
     from {

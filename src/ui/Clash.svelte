@@ -60,7 +60,7 @@
   }
   button[aria-pressed='true'] {
     background: var(--folder);
-    color: #fff;
+    color: var(--on-bright);
   }
   .gone .text {
     color: var(--soft);

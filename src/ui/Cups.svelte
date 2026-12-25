@@ -10,7 +10,7 @@
     <svg class={{ empty: i >= left }} viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
       <path d="M17 10h2a3 3 0 0 1 0 6h-2" fill="none" stroke="var(--ink)" stroke-width="2" />
       <path d="M4 8h13v8a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5Z" fill="var(--paper)" stroke="var(--ink)" stroke-width="2" />
-      <path class="coffee" d="M5.5 11.5h10v4.5a3.5 3.5 0 0 1-3.5 3.5H9A3.5 3.5 0 0 1 5.5 16Z" fill="#8a4b20" />
+      <path class="coffee" d="M5.5 11.5h10v4.5a3.5 3.5 0 0 1-3.5 3.5H9A3.5 3.5 0 0 1 5.5 16Z" fill="var(--coffee)" />
       <path class="steam" d="M8.5 5q-1.5-1.5 0-3M12.5 5q-1.5-1.5 0-3" fill="none" stroke="var(--soft)" stroke-width="1.5" stroke-linecap="round" />
     </svg>
   {/each}

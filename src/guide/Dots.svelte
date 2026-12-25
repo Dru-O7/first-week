@@ -2,7 +2,7 @@
   import { draw } from './graph';
   import type { Graph } from './graph';
 
-  let { graph, fresh, box, colour }: { graph: Graph; /** Commits and labels that weren't there before. */ fresh: ReadonlySet<string>; /** Shared by both pictures, so nothing jumps between them. */ box: readonly [number, number, number, number]; colour: string } = $props();
+  let { graph, fresh, box, colour }: { graph: Graph; /** Commits that weren't there before. */ fresh: ReadonlySet<string>; /** Shared by both pictures, so nothing jumps between them. */ box: readonly [number, number, number, number]; colour: string } = $props();
   const picture = $derived(draw(graph));
   const [left, top, right, bottom] = $derived(box);
 </script>
@@ -31,7 +31,7 @@
     animation: appear 500ms ease-out;
   }
   path.lost {
-    stroke: #b3ada2;
+    stroke: var(--off-line);
     stroke-dasharray: 4 4;
   }
   g {
@@ -45,11 +45,11 @@
     transition: fill 400ms;
   }
   .fresh circle {
-    fill: #ffd166;
+    fill: var(--glow);
   }
   .dot.lost circle {
     fill: var(--wall);
-    stroke: #b3ada2;
+    stroke: var(--off-line);
     stroke-dasharray: 4 4;
   }
   text {
@@ -58,6 +58,9 @@
     font-size: 13px;
     font-weight: 700;
     text-anchor: middle;
+  }
+  .fresh text {
+    fill: #2a2833;
   }
   .dot.lost text {
     fill: var(--soft);
@@ -76,7 +79,7 @@
     fill: var(--bright);
   }
   .tag.on text {
-    fill: #fff;
+    fill: var(--on-bright);
   }
   @keyframes appear {
     from {

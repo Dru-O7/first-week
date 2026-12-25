@@ -164,7 +164,7 @@
   }
   .beckon .open {
     background: var(--github);
-    color: #fff;
+    color: var(--on-bright);
     animation: beckon 1.4s ease-in-out infinite;
   }
   @media (prefers-reduced-motion: reduce) {
@@ -187,7 +187,7 @@
     overflow-wrap: anywhere;
   }
   .off {
-    border-color: #b9b2a5;
+    border-color: var(--off-line);
     border-style: dashed;
     background: transparent;
   }
@@ -197,7 +197,7 @@
     line-height: 1.2;
   }
   .off h2 {
-    color: #6d675d;
+    color: var(--off);
   }
   .inside {
     flex: 1;
@@ -247,7 +247,7 @@
     padding: 0 8px;
     border-radius: 99px;
     background: var(--bright);
-    color: #fff;
+    color: var(--on-bright);
     font-size: 14px;
   }
   .quiet {
@@ -264,7 +264,7 @@
     font-size: 16px;
   }
   .off .empty {
-    color: #6d675d;
+    color: var(--off);
   }
   .watch {
     padding-top: 8px;
@@ -292,7 +292,7 @@
     align-self: center;
     border: 9px solid transparent;
     border-right: 0;
-    border-left: 12px solid #b9b2a5;
+    border-left: 12px solid var(--off-line);
   }
   @keyframes wake {
     40% {

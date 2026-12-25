@@ -204,7 +204,7 @@
   }
   .steps .now {
     border-color: var(--ink);
-    background: #ffd166;
+    background: var(--glow);
   }
   .next {
     display: grid;
@@ -255,7 +255,7 @@
     display: inline-flex;
     align-items: center;
     min-height: 44px;
-    color: #1c4aa6;
+    color: var(--link);
     font-size: 18px;
     font-weight: 700;
   }

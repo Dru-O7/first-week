@@ -1,50 +1,58 @@
 <script lang="ts">
-  import { LEVELS, matches } from './commands';
+  import { plainLine } from '../sheet';
+  import Rich from '../ui/Rich.svelte';
+  import ThemeButton from '../ui/ThemeButton.svelte';
+  import { TOPICS, matches } from './commands';
   import Dots from './Dots.svelte';
   import Entry from './Entry.svelte';
   import { draw, graph } from './graph';
 
   let search = $state('');
-  const levels = $derived(LEVELS.map((level) => ({ ...level, groups: level.groups.map((group) => ({ ...group, commands: group.commands.filter((command) => matches(command, search)) })).filter(({ commands }) => commands.length > 0) })).filter(({ groups }) => groups.length > 0));
+  const topics = $derived(TOPICS.map((topic) => ({ ...topic, commands: topic.commands.filter((command) => matches(command, search)) })).filter(({ commands }) => commands.length > 0));
+  const count = $derived(topics.reduce((sum, { commands }) => sum + commands.length, 0));
   const example = graph('A B C D:B/1', { main: 'C', search: 'D' });
 </script>
 
 <header>
-  <div class="top">
-    <h1>Git commands in pictures</h1>
-    <a class="play" href="./">Play First Week</a>
-  </div>
-  <div class="find">
-    <label><span class="hidden">Search the commands</span><input type="search" bind:value={search} placeholder="What do you want to do? Try: undo" autocomplete="off" autocapitalize="off" spellcheck="false" /></label>
-    <nav aria-label="Levels">{#each LEVELS as { id, name } (id)}<a href="#{id}" onclick={() => (search = '')}>{name}</a>{/each}</nav>
-  </div>
+  <h1>Git commands in pictures</h1>
+  <label><span class="hidden">Search the commands</span><input type="search" bind:value={search} placeholder="What do you want to do? Try: undo" autocomplete="off" autocapitalize="off" spellcheck="false" /></label>
+  <div class="buttons"><ThemeButton /><a class="play" href="./">Play<span class="wide">{' the game'}</span></a></div>
+  <nav class="tabs" aria-label="Topics">{#each TOPICS as { id, name, colour } (id)}<a href="#{id}" style:--topic={colour} onclick={() => (search = '')}>{name}</a>{/each}</nav>
 </header>
 
-<main>
-  {#if search.trim() === ''}
-    <section class="how" aria-label="How to read the pictures">
-      <Dots graph={example} fresh={new Set()} box={draw(example).box} colour="var(--commits)" />
-      <ul>
-        <li><b>A circle is a commit</b>, one save of your project. Older ones are on the left.</li>
-        <li><b>A label is a branch.</b> The filled one is where you are.</li>
-        <li><b class="new">Yellow</b> commits are new. <b class="gone">Dashed</b> ones are on no branch any more.</li>
-        <li>Change the <mark>yellow parts</mark> of a command to your own names.</li>
-      </ul>
-    </section>
-  {/if}
-  {#each levels as { id, name, about, groups } (id)}
-    <section {id} class="level">
-      <h2>{name}</h2>
-      <p>{about}</p>
-      {#each groups as { name: title, commands } (title)}
-        <h3>{title}</h3>
-        <ul class="cards">{#each commands as command (command.id)}<Entry {command} />{/each}</ul>
-      {/each}
-    </section>
-  {:else}
-    <p class="none">Nothing here matches "{search}". Try a shorter word, like undo or branch.</p>
-  {/each}
-</main>
+<div class="page">
+  <nav class="index" aria-label="All commands">
+    {#each topics as { id, name, colour, commands } (id)}
+      <div style:--topic={colour}>
+        <a class="name" href="#{id}">{name}</a>
+        <ul>{#each commands as { id: one, line, short } (one)}<li><a href="#{one}">{short ?? plainLine(line.split(/ "?\{/)[0] ?? '').replace(/^git /, '')}</a></li>{/each}</ul>
+      </div>
+    {/each}
+  </nav>
+
+  <main>
+    {#if search.trim() === ''}
+      <section class="how" aria-label="How to read the pictures">
+        <Dots graph={example} fresh={new Set()} box={draw(example).box} colour="var(--commits)" />
+        <ul>
+          <li><b>Circles</b> are commits, the saves of your project. Older ones are on the left.</li>
+          <li><b>Labels</b> are branches. The filled one is where you are.</li>
+          <li><b class="new">Yellow</b> circles are new. <b class="gone">Dashed</b> ones are on no branch any more.</li>
+          <li><mark>Yellow words</mark> in a command are yours to change.</li>
+        </ul>
+      </section>
+    {:else}
+      <p class="count" aria-live="polite">{count === 0 ? `Nothing here matches "${search}". Try a shorter word, like undo or branch.` : `${count} ${count === 1 ? 'command' : 'commands'} for "${search}"`}</p>
+    {/if}
+    {#each topics as { id, name, colour, commands, note } (id)}
+      <section {id} class="topic" style:--topic={colour}>
+        <h2>{name}</h2>
+        <ul class="rows">{#each commands as command (command.id)}<Entry {command} />{/each}</ul>
+        {#if note && search.trim() === ''}<p class="note"><Rich text={note} /></p>{/if}
+      </section>
+    {/each}
+  </main>
+</div>
 
 <style>
   header {
@@ -52,177 +60,276 @@
     z-index: 2;
     top: 0;
     display: grid;
-    gap: 8px;
-    padding: 10px max(24px, 50vw - 580px);
-    border-bottom: 2px solid var(--line);
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px 24px;
+    padding: 10px max(24px, 50vw - 640px);
+    border-bottom: 1px solid var(--line);
     background: var(--wall);
   }
-  .top,
-  .find {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px 16px;
-  }
   h1 {
-    font-size: 26px;
+    font-size: 21px;
     line-height: 1.15;
   }
-  a {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    min-height: 44px;
-    padding: 0 14px;
+  input {
+    display: block;
+    width: 100%;
+    height: 46px;
+    padding: 0 16px;
     border: 2px solid var(--line);
     border-radius: 12px;
     background: var(--paper);
-    color: var(--ink);
+    font-size: 17px;
+  }
+  input:focus {
+    border-color: var(--folder);
+    outline: 0;
+  }
+  input::placeholder {
+    color: var(--soft);
+    opacity: 1;
+  }
+  .buttons {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .play {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 18px;
+    border-radius: 12px;
+    background: var(--ink);
+    color: var(--on-ink);
+    font-size: 16px;
     font-weight: 700;
     text-decoration: none;
   }
-  a:hover {
-    border-color: var(--ink);
+  .play:hover {
+    background: var(--ink-hover);
   }
-  .play {
-    border-color: var(--ink);
-    background: var(--ink);
-    color: #fff;
+  .wide {
+    white-space: pre;
   }
-  label {
-    flex: 1;
+  .tabs {
+    display: none;
   }
-  input {
-    width: 100%;
-    height: 46px;
-    padding: 0 14px;
-    border: 3px solid var(--ink);
-    border-radius: 14px;
-    background: var(--paper);
-    font-size: 18px;
+  .page {
+    display: grid;
+    grid-template-columns: 216px minmax(0, 1fr);
+    gap: 36px;
+    max-width: 1328px;
+    margin: 0 auto;
+    padding: 0 24px 80px;
   }
-  input::placeholder {
-    color: #757080;
-    opacity: 1;
+  .index {
+    position: sticky;
+    top: 67px;
+    align-self: start;
+    max-height: calc(100dvh - 67px);
+    padding: 22px 0 24px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    overscroll-behavior: contain;
   }
-  nav {
-    display: flex;
-    gap: 6px;
+  .index div + div {
+    margin-top: 18px;
+  }
+  .index a {
+    display: block;
+    padding: 4px 10px;
+    overflow: hidden;
+    border-radius: 7px;
+    color: var(--soft);
+    font-family: var(--mono);
+    font-size: 13.5px;
+    line-height: 1.4;
+    text-decoration: none;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .index a:hover {
+    background: var(--code);
+    color: var(--ink);
+  }
+  .index .name {
+    color: var(--topic);
+    font-family: var(--text);
+    font-size: 15px;
+    font-weight: 700;
   }
   main {
-    max-width: 1208px;
-    margin: 0 auto;
-    padding: 16px 24px 60px;
+    min-width: 0;
+    padding-top: 22px;
   }
   .how {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: 14px 30px;
-    padding: 14px 20px;
-    border: 2px solid var(--commits);
+    gap: 34px;
+    padding: 18px 26px;
     border-radius: 16px;
     background: var(--commits-pale);
   }
+  .how :global(svg) {
+    flex: none;
+  }
   .how ul {
-    flex: 1 1 300px;
     display: grid;
-    gap: 4px;
+    gap: 5px;
     font-size: 16px;
   }
-  .how b,
+  .new,
   mark {
-    padding: 0 3px;
+    padding: 0 4px;
     border-radius: 5px;
   }
-  mark,
   .new {
-    background: #ffd166;
-    color: inherit;
+    background: var(--glow);
+    color: #2a2833;
+  }
+  mark {
+    background: var(--mark);
+    color: var(--on-mark);
   }
   .gone {
-    border: 2px dashed #8d877c;
+    padding: 0 4px;
+    border: 2px dashed var(--soft);
+    border-radius: 7px;
   }
-  .level {
-    scroll-margin-top: 138px;
+  .count {
+    padding: 8px 0;
+    font-size: 18px;
+  }
+  .topic {
+    padding-top: 34px;
+    scroll-margin-top: 50px;
   }
   h2 {
-    margin-top: 30px;
-    font-size: 30px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 12px;
+    font-size: 26px;
     line-height: 1.2;
   }
-  h3 {
-    margin: 18px 0 8px;
-    font-size: 20px;
+  h2::before {
+    content: '';
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: var(--topic);
   }
-  /* Columns, so a short card leaves no gap under it. */
-  .cards {
-    columns: 2;
-    column-gap: 14px;
+  .note {
+    margin-top: 10px;
+    color: var(--soft);
+    font-size: 15px;
   }
-  .none {
-    padding: 60px 0;
-    font-size: 20px;
-    text-align: center;
+  .rows {
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: var(--paper);
   }
-  @media (max-width: 900px) {
-    .cards {
-      columns: 1;
+  @media (max-width: 1100px) {
+    header {
+      padding-inline: 16px;
+    }
+    .index {
+      display: none;
+    }
+    .tabs {
+      grid-column: 1 / -1;
+      display: flex;
+      gap: 6px;
+      margin-inline: -16px;
+      padding-inline: 16px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .tabs a {
+      flex: none;
+      display: grid;
+      place-items: center;
+      min-height: 44px;
+      border: 2px solid var(--topic);
+      border-radius: 12px;
+      background: var(--paper);
+      color: var(--topic);
+      padding: 0 13px;
+      font-size: 15px;
+      font-weight: 700;
+      text-decoration: none;
+    }
+    .page {
+      grid-template-columns: minmax(0, 1fr);
+      padding: 0 16px 60px;
+    }
+    .topic {
+      scroll-margin-top: 112px;
     }
   }
   @media (max-width: 700px) {
     header {
-      gap: 6px;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 6px 8px;
       padding: 6px 10px 8px;
     }
     h1 {
       font-size: 16px;
     }
-    .play {
-      padding: 0 10px;
-      font-size: 14px;
-    }
-    .find {
-      flex-wrap: wrap;
-    }
     label {
-      flex: 1 1 100%;
+      grid-row: 2;
+      grid-column: 1 / -1;
     }
     input {
       height: 44px;
-      padding: 0 10px;
+      padding: 0 12px;
       font-size: 16px;
     }
-    nav {
-      flex: 1;
-    }
-    nav a {
-      flex: 1 1 auto;
-      justify-content: center;
-      padding: 0 6px;
+    .play {
+      padding: 0 16px;
       font-size: 15px;
     }
+    .wide {
+      display: none;
+    }
+    .page {
+      padding: 0 10px 40px;
+    }
     main {
-      padding: 10px 10px 40px;
+      padding-top: 12px;
+    }
+    .tabs {
+      margin-inline: -10px;
+      padding-inline: 10px;
     }
     .how {
-      padding: 12px;
+      flex-direction: column;
+      align-items: start;
+      gap: 12px;
+      padding: 14px;
     }
-    .level {
-      scroll-margin-top: 184px;
+    .topic {
+      padding-top: 26px;
+      scroll-margin-top: 162px;
     }
     h2 {
-      margin-top: 22px;
-      font-size: 25px;
+      font-size: 22px;
     }
   }
   @media print {
     header {
       position: static;
     }
-    .find,
-    .play {
+    label,
+    .buttons,
+    .index,
+    .tabs {
       display: none;
+    }
+    .page {
+      display: block;
     }
   }
 </style>

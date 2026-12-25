@@ -42,8 +42,8 @@
   .hint {
     flex: none;
     min-width: 92px;
-    border-color: #d9a400;
-    background: #ffe9a8;
+    border-color: var(--hint-line);
+    background: var(--hint);
     font-weight: 700;
   }
   .output {
@@ -54,7 +54,7 @@
     padding: 9px 16px;
     overflow: auto;
     border-radius: 12px;
-    background: #efe3cd;
+    background: var(--screen);
     font-family: var(--mono);
     font-size: 15px;
     line-height: 1.45;
@@ -74,16 +74,16 @@
     font-weight: 700;
   }
   .plain {
-    color: #5a5462;
+    color: var(--soft);
     font-family: var(--text);
     font-size: 17px;
   }
   .bad,
   .minus {
-    color: #a3221c;
+    color: var(--bad);
   }
   .plus {
-    color: #0f6239;
+    color: var(--good);
   }
   .plus,
   .minus {

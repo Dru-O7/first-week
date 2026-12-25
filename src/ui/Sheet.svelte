@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import ThemeButton from './ThemeButton.svelte';
   let { title, onclose, children }: { title: string; onclose: () => void; children: Snippet } = $props();
   let dialog = $state<HTMLDialogElement>();
   $effect(() => dialog?.showModal());
@@ -11,7 +12,10 @@
   <div class="inside">
     <header>
       <h2>{title}</h2>
-      <button type="button" onclick={() => dialog?.close()}>Close</button>
+      <span class="space"></span>
+      <ThemeButton />
+      <!-- svelte-ignore a11y_autofocus -->
+      <button type="button" autofocus onclick={() => dialog?.close()}>Close</button>
     </header>
     {@render children()}
   </div>
@@ -43,9 +47,12 @@
     top: 0;
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    gap: 8px;
     padding: 10px 0;
     background: var(--wall);
+  }
+  .space {
+    flex: 1;
   }
   h2 {
     font-size: 24px;

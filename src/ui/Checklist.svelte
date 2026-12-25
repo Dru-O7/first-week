@@ -30,8 +30,8 @@
   mark {
     padding: 1px 4px;
     border-radius: 5px;
-    background: #ffe08a;
-    color: inherit;
+    background: var(--mark);
+    color: var(--on-mark);
   }
   ol {
     display: grid;
@@ -78,7 +78,7 @@
     background: var(--staged-pale);
   }
   .warning b {
-    color: #8a3c00;
+    color: var(--warn);
   }
   .links {
     display: flex;
@@ -93,7 +93,7 @@
     border: 2px solid var(--folder);
     border-radius: 12px;
     background: var(--folder-pale);
-    color: #1c4aa6;
+    color: var(--link);
     font-weight: 700;
   }
   .end:empty {

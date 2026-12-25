@@ -404,29 +404,75 @@ test('commands in pictures: search, play, copy, and back to the game', async ({ 
   await fits(page);
   await page.getByRole('link', { name: 'Git commands in pictures' }).click();
   await expect(page.getByRole('heading', { name: 'Git commands in pictures' })).toBeVisible();
-  for (const level of ['Basic', 'Intermediate', 'Expert']) await expect(page.getByRole('heading', { name: level, exact: true })).toBeVisible();
-  const [wide, small] = await page.evaluate(() => [document.documentElement.scrollWidth - innerWidth, [...document.querySelectorAll('button, header a')].filter((one) => one.getBoundingClientRect().height < 43.5).length]);
+  await expect(page.getByText(/\b(basic|intermediate|expert)\b/i)).toHaveCount(0);
+  const [wide, small] = await page.evaluate(() => [document.documentElement.scrollWidth - innerWidth, [...document.querySelectorAll<HTMLElement>('button, header a')].filter((one) => one.offsetParent !== null && one.getBoundingClientRect().height < 43.5).length]);
   expect([wide, small]).toEqual([0, 0]);
 
-  // The level stops below the bar at the top, not behind it.
-  await page.getByRole('link', { name: 'Expert' }).click();
-  await expect(page.getByRole('heading', { name: 'Expert', exact: true })).toBeInViewport();
-  await expect.poll(() => page.evaluate(() => (document.querySelector('#expert h2')?.getBoundingClientRect().top ?? 0) - (document.querySelector('header')?.getBoundingClientRect().bottom ?? 0))).toBeGreaterThanOrEqual(0);
+  // Every file name is on one line and inside its picture.
+  expect(await page.evaluate(() => [...document.querySelectorAll('.file')].filter((file) => {
+    const [name, all, frame] = [file.querySelector('b')?.getBoundingClientRect(), file.getBoundingClientRect(), file.closest('.frame')?.getBoundingClientRect()];
+    return !name || !frame || name.height > 24 || name.right > all.right || all.right > frame.right;
+  }).length)).toBe(0);
+
+  // The topic stops below the bar at the top, not behind it.
+  await page.getByRole('link', { name: 'Rewrite history' }).filter({ visible: true }).click();
+  await expect(page.getByRole('heading', { name: 'Rewrite history' })).toBeInViewport();
+  await expect.poll(() => page.evaluate(() => (document.querySelector('#rewrite h2')?.getBoundingClientRect().top ?? 0) - (document.querySelector('header')?.getBoundingClientRect().bottom ?? 0))).toBeGreaterThanOrEqual(0);
+
+  // Playing jumps to the start, and from there the file only moves forwards: from the folder down to staged.
+  const tops = await page.evaluate(() => new Promise<number[]>((done) => {
+    const frame = document.querySelector('#add .after .frame');
+    const found: number[] = [];
+    document.querySelector<HTMLElement>('#add .pictures > button')?.click();
+    const start = performance.now();
+    const look = (): void => {
+      const file = [...(frame?.querySelectorAll('.cards:not(.room) .file') ?? [])].findLast((one) => one.textContent.startsWith('page.html'));
+      found.push((file?.getBoundingClientRect().top ?? NaN) - (frame?.getBoundingClientRect().top ?? NaN));
+      if (performance.now() - start < 2000) requestAnimationFrame(look);
+      else done(found);
+    };
+    requestAnimationFrame(look);
+  }));
+  expect((tops.at(-1) ?? 0) - (tops[0] ?? 0)).toBeGreaterThan(40);
+  expect(tops.filter((top, i) => top < (tops[i - 1] ?? top) - 1)).toEqual([]);
 
   await page.getByRole('searchbox').fill('fast-forward');
   await expect(page.getByRole('button', { name: /^Copy / })).toHaveCount(1);
   await page.getByRole('button', { name: 'Copy git merge search' }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('git merge search');
-  const main = page.locator('#merge-fast .side').nth(1).locator('.tag.on');
+  const main = page.locator('#merge-fast figure').nth(1).locator('.tag.on');
   const end = await main.getAttribute('style');
   await page.getByRole('button', { name: 'Play git merge search' }).click();
   await expect(main).not.toHaveAttribute('style', end ?? '');
   await expect(main).toHaveAttribute('style', end ?? '');
   await page.getByRole('searchbox').fill('banana');
   await expect(page.getByText('Nothing here matches "banana".')).toBeVisible();
-  await page.getByRole('link', { name: 'Play First Week' }).click();
+  await page.getByRole('link', { name: /^Play/ }).click();
   await expect(page.getByRole('button', { name: 'Start Day 1' })).toBeVisible();
   expect(problems).toEqual([]);
+});
+
+test('dark mode follows the computer until someone chooses, on both pages', async ({ page }) => {
+  const theme = () => page.evaluate(() => document.documentElement.dataset['theme']);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto('/');
+  expect(await theme()).toBe('dark');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect.poll(theme).toBe('light');
+  await page.getByRole('button', { name: 'Dark mode' }).click();
+  expect(await theme()).toBe('dark');
+  await page.goto('/commands.html');
+  expect(await theme()).toBe('dark');
+  await expect(page.getByRole('button', { name: 'Dark mode' })).toHaveAttribute('aria-pressed', 'true');
+  await page.goto('/');
+  // During a task on a phone, the switch is in the cheat sheet.
+  await page.getByRole('button', { name: 'Start Day 1' }).click();
+  await fits(page);
+  await page.getByRole('button', { name: 'Cheat sheet' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Dark mode' }).click();
+  expect(await theme()).toBe('light');
+  await page.reload();
+  expect(await theme()).toBe('light');
 });
 
 test('typed text is never treated as HTML', async ({ page }) => {

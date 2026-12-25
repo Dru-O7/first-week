@@ -89,7 +89,7 @@
     overflow: hidden;
     border: 3px solid var(--github);
     border-radius: 18px;
-    background: #faf8ff;
+    background: var(--github-page);
     animation: open 260ms ease-out;
   }
   @keyframes open {
@@ -103,7 +103,7 @@
     align-items: center;
     gap: 10px;
     padding: 6px 8px;
-    background: var(--github);
+    background: var(--github-bar);
   }
   .back,
   .hint {
@@ -111,8 +111,8 @@
     font-weight: 700;
   }
   .hint {
-    border-color: #d9a400;
-    background: #ffe9a8;
+    border-color: var(--hint-line);
+    background: var(--hint);
   }
   .where {
     flex: 1;
@@ -185,9 +185,9 @@
     justify-content: space-between;
     gap: 6px 12px;
     padding: 8px 12px;
-    border: 2px solid #d9a400;
+    border: 2px solid var(--hint-line);
     border-radius: 12px;
-    background: #fff6d8;
+    background: var(--notice);
   }
   .tip {
     color: var(--soft);
@@ -221,14 +221,14 @@
     color: var(--github);
   }
   .screen :global(.go) {
-    border-color: #17784a;
-    background: #17784a;
+    border-color: var(--go);
+    background: var(--go);
     color: #fff;
     font-weight: 700;
   }
   .screen :global(.go:disabled) {
     border-color: var(--line);
-    background: #ece6f7;
+    background: var(--go-off);
     color: var(--soft);
     cursor: default;
   }
@@ -264,14 +264,14 @@
     display: inline-block;
     padding: 0 10px;
     border-radius: 99px;
-    background: #17784a;
+    background: var(--go);
     color: #fff;
     font-size: 0.85em;
     font-weight: 700;
   }
   .screen :global(.badge.closed),
   .screen :global(.badge.merged) {
-    background: var(--github);
+    background: var(--github-bar);
   }
   .screen :global(.number),
   .screen :global(.none) {

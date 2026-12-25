@@ -43,8 +43,8 @@
   mark {
     padding: 1px 4px;
     border-radius: 5px;
-    background: #ffe08a;
-    color: inherit;
+    background: var(--mark);
+    color: var(--on-mark);
   }
   .top {
     display: flex;
@@ -60,7 +60,7 @@
     display: inline-flex;
     align-items: center;
     min-height: 44px;
-    color: #1c4aa6;
+    color: var(--link);
     font-weight: 700;
   }
   .groups {
@@ -97,7 +97,7 @@
   }
   dd {
     margin: 0;
-    color: #514c5a;
+    color: var(--soft);
     font-size: 15px;
     line-height: 1.35;
   }

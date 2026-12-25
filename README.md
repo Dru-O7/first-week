@@ -6,7 +6,7 @@ You're the new hire at a tiny startup that makes a plant-watering app. Your cowo
 
 **[Play it in your browser](https://dru-o7.github.io/first-week/)**, on a laptop or a phone.
 
-Already know the basics, or only need to look something up? **[See Git commands in pictures](https://dru-o7.github.io/first-week/commands.html)**, from basic to expert, with what your project looks like before and after.
+Only need to look something up? **[See Git commands in pictures](https://dru-o7.github.io/first-week/commands.html)**, a cheat sheet that shows your project before and after each one.
 
 ## What you learn
 

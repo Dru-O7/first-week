@@ -1,4 +1,6 @@
+/* Every colour in the game and on the picture page. */
 :root {
+  color-scheme: light;
   --wall: #fdf3e1;
   --paper: #ffffff;
   --ink: #2a2833;
@@ -6,12 +8,40 @@
   --line: #e3d6bf;
   --folder: #2563d9;
   --folder-pale: #e4edff;
-  --staged: #b85208;
+  --staged: #a34805;
   --staged-pale: #ffe9d1;
   --commits: #17784a;
   --commits-pale: #dcf5e6;
   --github: #7046c9;
   --github-pale: #eee6ff;
+  --github-bar: #7046c9;
+  --github-page: #faf8ff;
+  --on-ink: #ffffff;
+  --ink-hover: #46424f;
+  --on-bright: #ffffff;
+  --bar: #2a2833;
+  --bar-code: #46424f;
+  --learned: #17784a;
+  --learned-code: #0f5a36;
+  --go: #17784a;
+  --go-off: #ece6f7;
+  --code: #f3ead9;
+  --screen: #efe3cd;
+  --mark: #ffe08a;
+  --on-mark: #2a2833;
+  --glow: #ffd166;
+  --hint: #ffe9a8;
+  --hint-line: #d9a400;
+  --notice: #fff6d8;
+  --link: #1c4aa6;
+  --good: #0f5a36;
+  --good-pale: #d9f5e3;
+  --bad: #991d18;
+  --bad-pale: #ffe1de;
+  --warn: #8a3c00;
+  --off: #6d675d;
+  --off-line: #b9b2a5;
+  --coffee: #8a4b20;
   --mono: ui-monospace, 'SF Mono', Menlo, Consolas, 'Roboto Mono', monospace;
   --text: ui-rounded, 'SF Pro Rounded', 'Hiragino Maru Gothic ProN', 'Segoe UI', Roboto, system-ui, sans-serif;
   font-family: var(--text);
@@ -20,6 +50,52 @@
   color: var(--ink);
   background: var(--wall);
   -webkit-text-size-adjust: 100%;
+}
+/* Only on screens: paper stays white. */
+@media screen {
+  :root[data-theme='dark'] {
+    color-scheme: dark;
+    --wall: #1a1920;
+    --paper: #26242e;
+    --ink: #f2eff6;
+    --soft: #b8b2c4;
+    --line: #45414f;
+    --folder: #86adff;
+    --folder-pale: #1f2a42;
+    --staged: #f2a864;
+    --staged-pale: #38291c;
+    --commits: #63d29b;
+    --commits-pale: #1b3328;
+    --github: #bda1ff;
+    --github-pale: #2c2442;
+    --github-bar: #5a3da3;
+    --github-page: #201d2a;
+    --on-ink: #1a1920;
+    --ink-hover: #d5d0dd;
+    --on-bright: #14131a;
+    --bar: #3a3645;
+    --bar-code: #524d60;
+    --learned: #1c5f3f;
+    --learned-code: #124430;
+    --go: #1f7a4d;
+    --go-off: #35313f;
+    --code: #37333f;
+    --screen: #121118;
+    --mark: #5e4b17;
+    --on-mark: #ffe9a8;
+    --hint: #4b3d14;
+    --hint-line: #c79a1c;
+    --notice: #3a3118;
+    --link: #9dbdff;
+    --good: #7ce0ab;
+    --good-pale: #173524;
+    --bad: #ff9d94;
+    --bad-pale: #472322;
+    --warn: #ffbe85;
+    --off: #a39dac;
+    --off-line: #5c5766;
+    --coffee: #c98550;
+  }
 }
 * {
   box-sizing: border-box;
@@ -55,11 +131,11 @@ button:hover {
 button.main {
   border-color: var(--ink);
   background: var(--ink);
-  color: #fff;
+  color: var(--on-ink);
   font-weight: 700;
 }
 button.main:hover {
-  background: #46424f;
+  background: var(--ink-hover);
 }
 :focus-visible {
   outline: 3px solid var(--folder);
@@ -68,7 +144,7 @@ button.main:hover {
 code {
   padding: 1px 5px;
   border-radius: 6px;
-  background: #f3ead9;
+  background: var(--code);
   font-family: var(--mono);
   font-size: 0.9em;
   white-space: nowrap;

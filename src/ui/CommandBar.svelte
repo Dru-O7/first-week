@@ -113,7 +113,7 @@
     outline: 0;
   }
   input::placeholder {
-    color: #757080;
+    color: var(--soft);
     opacity: 1;
   }
   form button {
