@@ -81,7 +81,7 @@ export interface Task {
   readonly look?: Command;
   readonly solution: readonly Step[];
   readonly uses: readonly Skill[];
-  /** The command this task shows for the first time. Priya gives it away, and nothing costs patience. */
+  /** The command this task shows for the first time. Nothing costs patience, and the answer is behind the Hint button. */
   readonly teaches?: Skill;
   /** Files that belong in the next save. The rest should stay out. */
   readonly wanted: readonly string[];

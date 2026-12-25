@@ -6,7 +6,7 @@
   import { WORDS, isTyped } from '../tasks';
   import type { Skill } from '../tasks';
 
-  let { repo, commands, note, branch, copy, onrun }: { repo: Repo; commands: readonly Skill[]; note: string; branch: string | null; copy: string | null; onrun: (line: string) => void } = $props();
+  let { repo, commands, note, branch, onrun }: { repo: Repo; commands: readonly Skill[]; note: string; branch: string | null; onrun: (line: string) => void } = $props();
 
   let text = $state('');
   let input = $state<HTMLInputElement>();
@@ -62,7 +62,7 @@
 
 <section aria-label="Command">
   <form onsubmit={submit}>
-    <label><span aria-hidden="true">$</span><span class="hidden">Git command</span><input bind:this={input} bind:value={text} placeholder={copy ?? 'git ...'} autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" maxlength="200" /></label>
+    <label><span aria-hidden="true">$</span><span class="hidden">Git command</span><input bind:this={input} bind:value={text} placeholder="git ..." autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" maxlength="200" /></label>
     <button type="submit" class="main">Run</button>
   </form>
   <div class="row">

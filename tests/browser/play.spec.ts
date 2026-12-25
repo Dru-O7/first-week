@@ -292,6 +292,23 @@ test('launch: a pull request without the issue number is taken back, and the for
   await expect(page.getByText('Issue #1 is closed.')).toBeVisible();
 });
 
+test('the answer stays hidden until the second hint', async ({ page }) => {
+  await open(page, 0);
+  for (const line of ['git init', 'git status', 'git init', 'git add login.html']) {
+    await type(page, line);
+    await next(page).click();
+  }
+  const answer = 'git commit -m "Add login page"';
+  await expect(box(page)).toHaveAttribute('placeholder', 'git ...');
+  await expect(page.getByText(answer)).toHaveCount(0);
+  const hint = page.getByRole('button', { name: 'Hint', exact: true });
+  await hint.click();
+  await expect(page.getByText(answer)).toHaveCount(0);
+  await hint.click();
+  await expect(page.getByText(answer)).toBeVisible();
+  await cups(page, 5);
+});
+
 test('typed text is never treated as HTML', async ({ page }) => {
   await open(page, 0);
   await type(page, '<img src=x onerror=alert(1)>');

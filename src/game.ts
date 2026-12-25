@@ -121,11 +121,10 @@ export function hint(game: Game): Game {
   return { ...game, hints: 2, stumbled, said: priya('happy', 'Here is the whole command.', step) };
 }
 
-/** In a task that shows several steps, Priya says what comes next. */
+/** In a task with several new steps, Priya says what comes next. The command itself stays behind the Hint button. */
 function guided(game: Game, task: Task): Game {
   if (!task.guide) return game;
-  const next = nextStep(game);
-  return { ...game, said: priya('calm', task.guide(next), typeof next === 'string' ? next : undefined) };
+  return { ...game, said: priya('calm', task.guide(nextStep(game))) };
 }
 
 /** Keeps one of two lines that clashed. This is an edit, not a command, so it never costs anything. */

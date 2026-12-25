@@ -4,7 +4,6 @@
   import type { Game } from '../game';
   import { isAct } from '../github/site';
   import type { Act } from '../github/site';
-  import { clicksOf } from '../tasks';
   import Boxes from './Boxes.svelte';
   import Chat from './Chat.svelte';
   import CommandBar from './CommandBar.svelte';
@@ -36,14 +35,8 @@
     const next = solved ? null : nextStep(game);
     return next !== null && typeof next === 'object' && isAct(next) ? next : null;
   });
-  /** Its buttons light up while they're new, and after the second hint. */
-  const lead = $derived(task.teaches !== undefined || game.hints === 2 ? nextClick : null);
-  /** While a command is new, it's always on the screen. */
-  const copy = $derived.by(() => {
-    if (!task.teaches || solved) return null;
-    const next = nextStep(game);
-    return typeof next === 'string' ? next : null;
-  });
+  /** Its buttons light up only after the second hint. */
+  const lead = $derived(game.hints === 2 ? nextClick : null);
 
   function change(next: Game): void {
     if (next.step !== game.step || next.day !== game.day || !['task', 'solved'].includes(next.screen)) onPage = false;
@@ -89,13 +82,13 @@
       <Page repo={game.repo} ideas={task.solution} {lead} {solved} onact={act} onclose={() => (onPage = false)} onhint={() => change(hint(game))} onpaste={(text) => void toCommand((to) => to.paste(text))} />
     {:else}
       <Boxes repo={game.repo} looked={game.shown?.command === 'status'} beat={game.beat} {github} beckon={lead !== null} onkeep={(choice) => change(keep(game, choice))} onopen={() => (onPage = true)} onpaste={(text) => bar?.paste(text)} />
-      <Output shown={game.shown} {copy} clicks={lead && task.teaches ? clicksOf(lead).split('. ')[0] + '.' : null} {github} {solved} onhint={() => change(hint(game))} />
+      <Output shown={game.shown} {github} {solved} onhint={() => change(hint(game))} />
     {/if}
     {#if solved}
       <div class="next"><button type="button" class="main" bind:this={go} onclick={() => change(nextTask(game))}>{game.step + 1 < day.steps.length ? 'Next task' : 'Finish'}</button></div>
     {:else}
       {#key `${game.day}-${game.turn}-${game.step}`}
-        <div hidden={onPage}><CommandBar bind:this={bar} repo={game.repo} commands={offered(game)} note={task.note ?? 'Save my work'} branch={task.branch ?? null} {copy} onrun={(line) => change(typeLine(game, line))} /></div>
+        <div hidden={onPage}><CommandBar bind:this={bar} repo={game.repo} commands={offered(game)} note={task.note ?? 'Save my work'} branch={task.branch ?? null} onrun={(line) => change(typeLine(game, line))} /></div>
       {/key}
     {/if}
   </main>

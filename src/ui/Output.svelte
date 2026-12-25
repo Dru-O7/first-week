@@ -1,7 +1,6 @@
 <script lang="ts">
   import type { Shown } from '../game';
-  import Rich from './Rich.svelte';
-  let { shown, copy, clicks, github, solved, onhint }: { shown: Shown | null; copy: string | null; /** What to do on the GitHub page, when that comes next. */ clicks: string | null; github: boolean; solved: boolean; onhint: () => void } = $props();
+  let { shown, github, solved, onhint }: { shown: Shown | null; github: boolean; solved: boolean; onhint: () => void } = $props();
   /** Of a refused command, only the line that says what's wrong. Priya explains the rest. */
   const trouble = (output: readonly string[]): readonly string[] => [output.find((line) => /^(error|fatal): /.test(line)) ?? output.at(-1) ?? []].flat();
   const lines = $derived(shown === null ? [] : shown.kind === 'refused' ? trouble(shown.output) : shown.output);
@@ -22,15 +21,11 @@
 
 <div class="row">
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-<div class={['output', { solved, short: solved && github, waiting: !shown }]} bind:this={panel} tabindex="0" role="log" aria-label="What Git said">
+<div class={['output', { solved, short: solved && github }]} bind:this={panel} tabindex="0" role="log" aria-label="What Git said">
   {#if shown}
     <p class="typed">$ {shown.line}</p>
     {#each lines as line, i (i)}<p class={toneOf(line)}>{line || '\u00a0'}</p>{/each}
     {#if lines.length === 0 && shown.kind !== 'refused'}<p class="plain">{shown.kind === 'look' ? 'Git has nothing to show.' : 'Done. No news is good news.'}</p>{/if}
-  {:else if clicks}
-    <p class="plain"><Rich text={clicks} /></p>
-  {:else if copy}
-    <p class="plain">Type this, or tap the words: <b>{copy}</b></p>
   {:else}
     <p class="plain">{github ? 'Type a command, tap the words, or open GitHub.' : 'Type a command, or tap the words.'}</p>
   {/if}
@@ -83,10 +78,6 @@
     font-family: var(--text);
     font-size: 17px;
   }
-  .plain b {
-    color: var(--ink);
-    font-family: var(--mono);
-  }
   .bad,
   .minus {
     color: #a3221c;
@@ -123,11 +114,6 @@
     .solved {
       height: auto;
       max-height: 132px;
-    }
-    .waiting {
-      height: auto;
-      min-height: 58px;
-      max-height: 92px;
     }
     .short {
       max-height: 94px;

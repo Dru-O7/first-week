@@ -177,9 +177,10 @@ describe('a conflict', () => {
     game = keep(game, { file: 'slogan.txt', keep: 'ours' });
     expect(game.said?.text).toContain('Tap the line Maya picked.');
     game = keep(game, { file: 'slogan.txt', keep: 'theirs' });
-    expect(game.said).toMatchObject({ fix: 'git add slogan.txt' });
+    expect(game.said?.fix).toBeUndefined();
+    expect(hint(hint(game)).said).toMatchObject({ fix: 'git add slogan.txt' });
     game = type(game, 'git add slogan.txt');
-    expect(game.said).toMatchObject({ fix: 'git commit -m "Merge slogan"' });
+    expect(hint(hint(game)).said).toMatchObject({ fix: 'git commit -m "Merge slogan"' });
     expect(type(game, 'git commit -m "Merged"')).toMatchObject({ screen: 'solved', patience: PATIENCE });
   });
   test('saved with the wrong line starts over', () => {
@@ -239,9 +240,10 @@ describe('Day 3', () => {
   });
   test('after merging on GitHub, Priya says what the computer still needs', () => {
     let game = click(reach('merge-pull'), { act: 'merge-pull', url: APP, number: 1 });
-    expect(game).toMatchObject({ screen: 'task', said: { fix: 'git switch main' } });
+    expect(game).toMatchObject({ screen: 'task', said: { text: expect.stringContaining('Go to `main` first.') as string } });
+    expect(game.said?.fix).toBeUndefined();
     game = type(game, 'git switch main');
-    expect(game).toMatchObject({ screen: 'task', said: { fix: 'git pull' } });
+    expect(hint(hint(game))).toMatchObject({ screen: 'task', said: { fix: 'git pull' } });
     expect(type(game, 'git pull').screen).toBe('solved');
   });
   test('launch: a pull request without "Fixes #1" is taken back, and merging the right one closes the issue', () => {
