@@ -1,286 +1,164 @@
 <script lang="ts">
-  import type { App, AppView } from '../app/index';
-  import { extrasFor, startersFor } from './starters';
-  import { ui } from './ui.svelte';
+  import { onMount } from 'svelte';
+  import { folderChanges, stagedChanges } from '../git/index';
+  import type { Command, Repo } from '../git/index';
 
-  let { app, view, text = $bindable() }: { app: App; view: AppView; text: string } = $props();
+  let { repo, commands, note, copy, onrun, onhint }: { repo: Repo; commands: readonly Command[]; note: string; copy: string | null; onrun: (line: string) => void; onhint: () => void } = $props();
 
+  let text = $state('');
   let input = $state<HTMLInputElement>();
-  let showMore = $state(false);
-  let historyAt = $state(-1);
-  let tab: { readonly from: string; readonly at: number } | null = null;
 
-  const history = $derived(view.log.filter((entry) => entry.prompt === '$').map((entry) => entry.line).reverse());
-  const price = $derived(app.price(text));
-  const choices = $derived(text.trim() === '' ? [] : app.complete(text).slice(0, 14));
-  const run = $derived(view.run);
-  const inFight = $derived(run?.phase === 'fight');
-  const withFiles = $derived(inFight || run?.phase === 'puzzle');
-  const over = $derived(view.run !== null && view.run.ending !== null);
+  const WORDS: Record<Command, string> = { init: 'git init', status: 'git status', add: 'git add', commit: 'git commit -m', diff: 'git diff', log: 'git log', restore: 'git restore' };
 
-  const starters = $derived(run === null || view.screen === 'title' || over ? [] : startersFor(run, view.log.length));
-  const extras = $derived(extrasFor(run?.act ?? 1));
+  /** What can come next: first a command, then what belongs to it. */
+  const next = $derived.by((): readonly string[] => {
+    const typed = text.trim();
+    if (typed === '') return [...commands].reverse().map((command) => WORDS[command]); // newest first, so it's never off a phone's screen
+    if (typed === 'git commit') return ['-m'];
+    if (typed === 'git commit -m') return [`"${note}"`];
+    const files = /^git (add|restore|diff)\b(.*)$/.exec(typed);
+    if (!files) return [];
+    const used = (files[2] ?? '').split(/\s+/);
+    if (used.includes('.')) return [];
+    const names = [...new Set([...folderChanges(repo), ...stagedChanges(repo)].map(({ name }) => name))].filter((name) => !used.includes(name));
+    return files[1] === 'add' && files[2] === '' ? [...names, '.'] : names;
+  });
 
-  /** With a mouse or keyboard the cursor goes back to the box. On touch that would open the keyboard. */
-  function refocus(): void {
-    if (!ui.touch) input?.focus();
+  export function fill(line: string): void {
+    text = line;
   }
-
-  export function fill(next: string): void {
-    text = next;
-    tab = null;
-    historyAt = -1;
-    refocus();
+  function tap(word: string): void {
+    text = text.trim() === '' ? word : `${text.trim()} ${word}`;
   }
-
-  function submit(): void {
+  function submit(event: SubmitEvent): void {
+    event.preventDefault();
     const line = text;
+    if (line.trim() === '') return;
     text = '';
-    tab = null;
-    historyAt = -1;
-    showMore = false;
-    app.submit(line);
-    refocus();
+    onrun(line);
   }
-
-  function completeNext(): boolean {
-    if (text === '' && view.ghost !== null) {
-      text = view.ghost;
-      return true;
-    }
-    const from = tab?.from ?? text;
-    if (from.trim() === '') return false;
-    const options = app.complete(from);
-    const at = tab ? (tab.at + 1) % Math.max(1, options.length) : 0;
-    const option = options[at];
-    if (!option) return false;
-    tab = options.length === 1 ? null : { from, at };
-    text = option.text;
-    return true;
-  }
-
-  function browse(by: 1 | -1): void {
-    const next = Math.min(history.length - 1, Math.max(-1, historyAt + by));
-    historyAt = next;
-    text = next < 0 ? '' : (history[next] ?? '');
-  }
-
-  function onkeydown(event: KeyboardEvent): void {
-    if (event.key === 'Tab' && !event.shiftKey && completeNext()) event.preventDefault();
-    else if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      browse(1);
-    } else if (event.key === 'ArrowDown') {
-      event.preventDefault();
-      browse(-1);
-    } else if (event.key === 'Escape') fill('');
-  }
-
-  /** Typing anywhere goes into the box. */
-  function onwindowkey(event: KeyboardEvent): void {
-    const target = event.target instanceof HTMLElement ? event.target : null;
-    if (event.ctrlKey || event.metaKey || event.altKey || document.querySelector('dialog[open]')) return;
-    if (target?.closest('input, textarea, button, a, select')) {
-      if (event.key.length !== 1 || event.key === ' ' || target.closest('input, textarea, select')) return;
-    }
-    if (event.key.length === 1) input?.focus();
-    else if (event.key === 'Enter' && target === document.body) {
-      event.preventDefault();
-      submit();
-    }
-  }
-
-  $effect(() => {
-    if (matchMedia('(pointer: fine)').matches) input?.focus();
+  onMount(() => {
+    if (matchMedia('(pointer: fine)').matches) input?.focus({ preventScroll: true });
   });
 </script>
 
-<svelte:window onkeydown={onwindowkey} />
-
-<div class="bar">
-  <form
-    onsubmit={(event) => {
-      event.preventDefault();
-      submit();
-    }}
-  >
-    <span class="prompt" aria-hidden="true">$</span>
-    <div class="box">
-      <input
-        bind:this={input}
-        bind:value={text}
-        oninput={() => {
-          tab = null;
-          historyAt = -1;
-        }}
-        {onkeydown}
-        type="text"
-        maxlength="200"
-        autocapitalize="off"
-        autocomplete="off"
-        autocorrect="off"
-        spellcheck="false"
-        enterkeyhint="go"
-        aria-label="Git command"
-        aria-describedby="box-help"
-      />
-      {#if text === '' && view.ghost}<span class="ghost" aria-hidden="true">{view.ghost}</span>{/if}
-      <span id="box-help" class="sr-only">
-        {view.ghost ? `Suggested: ${view.ghost}. Press Enter to run it.` : ''} Tab completes. To move on, press Escape and then Tab.
-      </span>
-    </div>
-    {#if price}<span class={['price', { cannot: !price.affordable }]}>{price.label}</span>{/if}
-    {#if text !== ''}<button type="button" class="clear" aria-label="Clear the command" onclick={() => fill('')}>x</button>{/if}
-    <button type="submit" class="run" disabled={text.trim() === '' && !view.ghost}>Run</button>
+<section aria-label="Command">
+  <form onsubmit={submit}>
+    <label><span aria-hidden="true">$</span><span class="hidden">Git command</span><input bind:this={input} bind:value={text} placeholder={copy ?? 'git ...'} autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" maxlength="200" /></label>
+    <button type="submit" class="main">Run</button>
   </form>
-
-  {#if view.screen !== 'title' && !over}
-    <div class="keys">
-      <div class="scroll" role="group" aria-label={text.trim() === '' ? 'Commands' : 'Ways to finish this command'}>
-        {#if text.trim() === ''}
-          {#each showMore ? extras : starters as starter (starter.label)}
-            <button type="button" onclick={() => fill(starter.text)}>{starter.label}</button>
-          {/each}
-          {#if withFiles}<button type="button" aria-expanded={showMore} onclick={() => (showMore = !showMore)}>{showMore ? 'less' : 'more'}</button>{/if}
-        {:else}
-          {#each choices as choice (choice.label)}
-            <button type="button" onclick={() => fill(choice.text)}>{choice.label}</button>
-          {/each}
-        {/if}
-      </div>
-      {#if withFiles && run}
-        <div class="turn">
-          {#if run.undoLeft !== 'none'}<button type="button" disabled={!run.canUndo} onclick={() => app.undo()}>Undo</button>{/if}
-          {#if inFight}<button type="button" class="end" onclick={() => app.endTurn()}>End turn</button>{/if}
-        </div>
-      {/if}
+  <div class="row">
+    <div class="words" role="group" aria-label="Words to tap">
+      {#each next as word (word)}<button type="button" onclick={() => tap(word)}>{word}</button>{/each}
     </div>
-  {/if}
-</div>
+    {#if text !== ''}<button type="button" class="side" onclick={() => (text = '')}>Clear</button>{/if}
+    <button type="button" class="side hint" onclick={onhint}>Hint</button>
+  </div>
+</section>
 
 <style>
-  .bar {
+  section {
     display: grid;
-    gap: 6px;
-    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
   }
   form {
     display: flex;
-    align-items: center;
     gap: 8px;
-    min-width: 0;
-    padding-left: 12px;
-    border: 2px solid var(--dust);
-    background: var(--night);
   }
-  form:focus-within {
-    border-color: var(--ember);
-  }
-  .prompt {
-    color: var(--ember);
-  }
-  .box {
-    position: relative;
+  label {
     flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 10px;
     min-width: 0;
+    padding-left: 16px;
+    border: 3px solid var(--ink);
+    border-radius: 14px;
+    background: var(--paper);
+    font-family: var(--mono);
+    font-weight: 700;
+  }
+  label:focus-within {
+    border-color: var(--folder);
   }
   input {
-    width: 100%;
-    height: 44px;
+    flex: 1;
+    min-width: 0;
+    height: 50px;
     padding: 0;
     border: 0;
+    background: none;
+    font-size: 19px;
+    font-weight: 500;
+  }
+  input:focus {
     outline: 0;
-    background: none;
-    font-size: 16px;
   }
-  .ghost {
-    position: absolute;
-    inset: 0;
-    overflow: hidden;
-    color: var(--dust);
-    font-size: 16px;
-    line-height: 44px;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-    pointer-events: none;
+  input::placeholder {
+    color: #757080;
+    opacity: 1;
   }
-  .price {
-    color: var(--moss);
-    white-space: nowrap;
+  form button {
+    min-width: 92px;
+    border-radius: 14px;
   }
-  .cannot {
-    color: var(--bug);
-  }
-  button {
-    min-height: 44px;
-    min-width: 44px;
-    padding: 0 12px;
-    border: 2px solid var(--line);
-    background: var(--slab);
-    white-space: nowrap;
-  }
-  button:hover:enabled {
-    border-color: var(--dust);
-  }
-  button:disabled {
-    color: var(--dust);
-    cursor: default;
-  }
-  .clear {
-    border: 0;
-    background: none;
-    color: var(--dust);
-  }
-  .run {
-    align-self: stretch;
-    padding: 0 18px;
-    border: 0;
-    background: var(--ember);
-    color: var(--night);
-  }
-  .run:disabled {
-    background: var(--line);
-    color: var(--bone);
-  }
-  .keys {
+  .row {
     display: flex;
-    justify-content: space-between;
+    gap: 8px;
+    min-height: 46px;
+  }
+  .words {
+    flex: 1;
+    display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     min-width: 0;
   }
-  .scroll button {
+  .words button {
+    font-family: var(--mono);
+    font-size: 16px;
+  }
+  .side {
     flex: none;
   }
-  .scroll {
-    display: flex;
-    gap: 6px;
-    min-width: 0;
-    padding: 2px;
-    margin: -2px;
-    overflow-x: auto;
-    scrollbar-width: none;
+  .hint {
+    border-color: #d9a400;
+    background: #ffe9a8;
+    font-weight: 700;
   }
-  .turn {
-    display: flex;
-    flex: none;
-    gap: 6px;
-  }
-  .end {
-    border-color: var(--ember);
-  }
-  @media (max-width: 719px) {
-    .price {
-      font-size: 14px;
-    }
-    .run {
-      padding: 0 12px;
-    }
-    form {
+  @media (max-width: 700px) {
+    section {
       gap: 6px;
-      padding-left: 8px;
     }
-    .turn button {
-      padding: 0 8px;
+    label {
+      gap: 6px;
+      padding-left: 10px;
+      border-width: 2px;
+    }
+    input {
+      height: 44px;
+      font-size: 16px;
+    }
+    form button {
+      min-width: 64px;
+    }
+    .row {
+      gap: 6px;
+    }
+    .words {
+      flex-wrap: nowrap;
+      gap: 6px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .words button {
+      flex: none;
+      padding: 0 11px;
+      font-size: 15px;
+    }
+    .side {
+      padding: 0 11px;
     }
   }
 </style>

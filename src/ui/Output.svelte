@@ -1,77 +1,81 @@
 <script lang="ts">
-  import type { LogEntry } from '../app/index';
-  import Rich from './Rich.svelte';
-  let { log, onfix, onopen }: { log: readonly LogEntry[]; onfix: (command: string) => void; onopen: () => void } = $props();
-
-  let width = $state(720);
-  const narrow = $derived(width < 560);
-  const last = $derived(log.at(-1)?.beat);
-  const entries = $derived(log.filter((entry) => entry.beat === last));
-  const lines = $derived(
-    entries.flatMap((entry) => [
-      ...(entry.line && !(narrow && entry.tone !== 'enemy') ? [{ text: `${entry.prompt} ${entry.line}`, tone: entry.tone === 'enemy' ? 'enemy' : 'typed' }] : []),
-      ...entry.output.map((text) => ({ text, tone: entry.tone })),
-    ]),
-  );
-  const help = $derived(entries.findLast((entry) => entry.help !== null)?.help ?? null);
-  // With help below, two lines of Git's own words are enough to recognise the message later.
-  const room = $derived(narrow ? 2 : help ? 3 : 4);
-  const shown = $derived(lines.length > room ? lines.slice(0, room - 1) : lines);
-  const more = $derived(lines.length - shown.length);
+  import type { Shown } from '../game';
+  let { shown, copy, solved }: { shown: Shown | null; copy: string | null; solved: boolean } = $props();
+  const lines = $derived(shown === null ? [] : shown.kind === 'refused' ? shown.output.slice(-1) : shown.output);
 </script>
 
-<div class="output" bind:clientWidth={width}>
-  {#each shown as line, i (i)}
-    <p class={line.tone}>{line.text}</p>
-  {/each}
-  {#if more > 0}<button type="button" class="more" onclick={onopen}>{more} more {more === 1 ? 'line' : 'lines'}, open the log</button>{/if}
-  {#if help}
-    <div class="help">
-      <p><Rich text={help.say} /></p>
-      {#if help.fix}<button type="button" onclick={() => help.fix && onfix(help.fix)}>{help.fix}</button>{/if}
-    </div>
+<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+<div class={['output', { solved }]} tabindex="0" role="log" aria-label="What Git said">
+  {#if shown}
+    <p class="typed">$ {shown.line}</p>
+    {#each lines as line, i (i)}<p class={{ bad: shown.kind === 'refused' }}>{line || '\u00a0'}</p>{/each}
+    {#if lines.length === 0 && shown.kind !== 'refused'}<p class="plain">{shown.kind === 'look' ? 'Git has nothing to show.' : 'Done. Git says nothing when all is well.'}</p>{/if}
+  {:else if copy}
+    <p class="plain">Type this, or tap the words: <b>{copy}</b></p>
+  {:else}
+    <p class="plain">Type a command, or tap the words.</p>
   {/if}
 </div>
 
 <style>
   .output {
-    display: grid;
-    gap: 2px;
-    min-width: 0;
+    min-height: 106px;
+    max-height: 190px;
+    padding: 9px 16px;
+    overflow: auto;
+    border-radius: 12px;
+    background: #efe3cd;
+    font-family: var(--mono);
+    font-size: 15px;
+    line-height: 1.45;
+  }
+  .solved {
+    max-height: 230px;
   }
   p {
-    min-width: 0;
-    overflow-wrap: anywhere;
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    tab-size: 4;
   }
   .typed {
-    color: var(--dust);
+    font-weight: 700;
   }
-  .error,
-  .enemy {
-    color: var(--bug);
+  .plain {
+    color: #5a5462;
+    font-family: ui-rounded, 'SF Pro Rounded', system-ui, sans-serif;
+    font-size: 17px;
   }
-  .help {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 12px;
+  .plain b {
+    color: var(--ink);
+    font-family: var(--mono);
   }
-  button {
-    min-height: 44px;
-    padding: 0 12px;
-    border: 2px solid var(--line);
-    background: var(--slab);
-    color: var(--frost);
-    overflow-wrap: anywhere;
+  .bad {
+    color: #a3221c;
   }
-  .more {
-    min-height: 44px;
-    margin-block: -11px; /* a full-size target in the space of a line */
-    justify-self: start;
-    padding: 0;
-    border: 0;
-    background: none;
-    text-decoration: underline;
+  /* A small laptop, with the browser's own bars taking their share. */
+  @media (max-height: 740px) and (min-width: 701px) {
+    .output {
+      min-height: 62px;
+      max-height: 84px;
+    }
+    .solved {
+      max-height: 150px;
+    }
+  }
+  @media (max-width: 700px) {
+    .output {
+      min-height: 0;
+      height: 62px;
+      padding: 4px 10px;
+      font-size: 13px;
+      line-height: 1.35;
+    }
+    .solved {
+      height: auto;
+      max-height: 128px;
+    }
+    .plain {
+      font-size: 15px;
+    }
   }
 </style>

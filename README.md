@@ -1,14 +1,14 @@
-# Detached HEAD
+# First Week
 
-A browser roguelike you play with real Git commands. Files are attacks, commits land them, and enemies use Git too. It's made for people who have never used Git.
+A small, funny browser game that teaches Git and GitHub to people who have never used them. You're the new hire at a tiny startup, and each task is solved with real Git commands.
 
-Everything runs in the browser. There is no server, no account and no tracking. After the first visit it also works offline.
+Everything runs in the browser. There is no server, no account and no tracking.
 
-A run is saved after every command. "Play today's dungeon" gives everyone the same dungeon for a day, and "Move your progress" copies stars, lessons and settings to another device.
+**Done so far:** Day 1, tasks 1 to 5. The full plan is in [prd.md](prd.md).
 
 ## Run it
 
-You need Node 22.12 or newer (24 is recommended).
+You need Node 22.12 or newer.
 
 ```sh
 npm install
@@ -19,33 +19,16 @@ npm run dev
 
 | Command | What it does |
 |---|---|
-| `npm run check` | Types, for TypeScript and Svelte |
-| `npm test` | Engine, rules and content tests. Needs `git` on your path |
-| `npm run sim` | Five bots play 1,000 seeded runs each. Fails if a win rate leaves its target. `npm run sim 100` is quicker and rougher, and `npm run sim 1000 4` plays only the fourth bot |
-| `npm run build` | Lints, including the layer rules, then builds into `dist/` |
-| `npm run size` | Fails if the build is over its size budget |
-| `npm run test:e2e` | Plays the built game in Chromium |
-| `npm run verify` | All of the above, in order |
+| `npm test` | Tests the rules, and compares the pretend Git with real Git. Needs `git` on your path |
+| `npm run build` | Checks types, then builds static files into `dist/` |
+| `npm run test:e2e` | Plays the built game in Chromium, by typing and by tapping. Run `npx playwright install chromium` once first |
 
-The browser tests need Chromium once: `npx playwright install chromium`.
+## Where things are
 
-## How the code is laid out
-
-| Folder | Job | May import |
-|---|---|---|
-| `src/engine` | A small Git simulator, tested against real Git | nothing |
-| `src/game` | Fight rules and the run | `engine` |
-| `src/content` | Enemies, files, Duck rules and text | types from `game` |
-| `src/app` | Use cases, saves and what the screen shows | `game`, `content` |
-| `src/adapters` | Browser storage, clipboard, sound, updates, locks | `app` |
-| `src/ui` | Svelte components | `app` |
-
-`tools/bots.ts` holds the balance bots, and `tests/` has one folder per kind of test.
-
-A wrong import fails `npm run build`.
-
-## Hosting
-
-`dist/` is a folder of static files. The host must send the headers in `public/_headers`. Netlify and Cloudflare Pages read that file as it is. Offline play needs HTTPS, or `localhost`.
-
-The full design is in [prd.md](prd.md). Choices it left open are in [DECISIONS.md](DECISIONS.md).
+| Path | What it holds |
+|---|---|
+| `src/git/` | A small Git simulator made of pure functions |
+| `src/tasks.ts` | Every task: who asks, the goal, the start, the solution and the replies |
+| `src/plan.ts` | Finds the shortest way to a goal, for hints and patience |
+| `src/game.ts` | The day, patience, practice tasks and saving |
+| `src/ui/` | Svelte components |
