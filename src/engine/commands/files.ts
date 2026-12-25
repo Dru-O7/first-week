@@ -1,10 +1,10 @@
-import { isWildcard, matchAll } from '../pathspec';
+import { isWildcard, matchAll, parsePathspec } from '../pathspec';
 import { commitById, headTree } from '../repo';
 import { done, fail } from '../result';
 import { parseOptions } from '../options';
 import type { Parsed } from '../options';
 import { resolveRevision } from '../revisions';
-import { allPaths, conflictsOf, same, sameTree, trackedPaths, untrackedPaths, withFiles } from '../trees';
+import { allPaths, conflictsOf, ignoredPaths, same, sameTree, trackedPaths, untrackedPaths, withFiles } from '../trees';
 import type { ExecResult, Path, Repo, Tree } from '../types';
 import { badOption, badPathspec, badRevision, stage, unstage } from './shared';
 import type { Command } from './shared';
@@ -26,11 +26,15 @@ export const add: Command = (repo, words) => {
   if (specs.length === 0 && !flags.has('all') && !flags.has('update')) {
     return fail(repo, { kind: 'usage', command: 'add' }, 'Nothing specified, nothing added.');
   }
+  const ignored = new Set(ignoredPaths(repo));
+  const named = specs.map((spec) => parsePathspec(spec)?.path).find((path) => path !== undefined && ignored.has(path));
   const candidates = flags.has('update') ? trackedPaths(repo) : allPaths(repo.workingTree, repo.index, conflictsOf(repo));
-  const match = matchAll(specs.length === 0 ? ['.'] : specs, candidates, true);
+  const wanted = specs.filter((spec) => !ignored.has(parsePathspec(spec)?.path ?? ''));
+  const match = matchAll(specs.length === 0 ? ['.'] : wanted, candidates.filter((path) => !ignored.has(path)), true);
   if (!match.ok) return badPathspec(repo, 'add', match, true);
-  const next = stage(repo, match.paths.map((path) => [path, repo.workingTree.get(path)] as const));
-  return done(unchanged(repo, next));
+  const next = unchanged(repo, stage(repo, match.paths.map((path) => [path, repo.workingTree.get(path)] as const)));
+  if (named === undefined) return done(next);
+  return fail(next, { kind: 'ignored-path', path: named }, 'The following paths are ignored by one of your .gitignore files:', named);
 };
 
 function unmergedError(repo: Repo, paths: readonly Path[]): ExecResult | null {
@@ -152,7 +156,7 @@ export const rm: Command = (repo, words) => {
 
 export const clean: Command = (repo, words) => {
   const options = parseOptions(words, {
-    names: { '-n': 'dry', '--dry-run': 'dry', '-f': 'force', '--force': 'force', '-d': 'folders' },
+    names: { '-n': 'dry', '--dry-run': 'dry', '-f': 'force', '--force': 'force', '-d': 'folders', '-x': 'ignored' },
   });
   if (!options.ok) return badOption(repo, 'clean', options.option, options.missingValue);
   const { flags, args, paths } = options.parsed;
@@ -163,7 +167,7 @@ export const clean: Command = (repo, words) => {
   const folderOf = (path: Path): string => path.slice(0, path.lastIndexOf('/') + 1);
   const isKnownFolder = (folder: string): boolean => folder === '' || tracked.some((path) => path.startsWith(folder));
   const specs = [...args, ...(paths ?? [])];
-  let targets = untrackedPaths(repo);
+  let targets: readonly Path[] = [...untrackedPaths(repo), ...(flags.has('ignored') ? ignoredPaths(repo) : [])].sort();
   if (specs.length > 0) {
     const all = targets;
     const hits = specs.map((spec) => matchAll([spec], all));

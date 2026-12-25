@@ -16,6 +16,10 @@ test('typing: from the title to the second room', async ({ page }) => {
   await type(page, 'git commit -m "take that"');
   await expect(page.getByText('a saved snapshot of what you staged.').first()).toBeVisible();
   await type(page, 'git switch gremlin-nest');
+  await expect(page.getByRole('heading', { name: 'One folder at a time' })).toBeVisible();
+  await type(page, 'git add fire/');
+  await expect(page.getByRole('heading', { name: 'Sweep up' })).toBeVisible();
+  await type(page, 'git clean -f');
   await expect(page.getByRole('region', { name: 'Typo Gremlin' })).toBeVisible();
 });
 
@@ -54,7 +58,7 @@ test('tapping only: the first fight, without opening the keyboard', async ({ pag
   await page.getByRole('button', { name: /windy-ledge|old-chest/ }).first().tap();
   await expect(box(page)).toHaveValue(/^git switch /);
   await run.tap();
-  await expect(page.getByRole('button', { name: 'End turn' })).toBeVisible();
+  await expect(page.getByText('a safe room', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('INPUT');
 });
 
@@ -116,6 +120,9 @@ test('every screen passes axe and fits', async ({ page }) => {
   await expect(page.getByRole('button', { name: /gremlin-nest Typo Gremlin/ })).toBeVisible();
   await checkScreen(page, 'fork');
   await type(page, 'git switch gremlin-nest');
+  await checkScreen(page, 'lesson');
+  await type(page, 'git add fire/');
+  await type(page, 'git clean -f');
   await type(page, 'git add guard/ fire/ && git commit -m "block"');
   await type(page, 'end');
   await checkScreen(page, 'bug');
@@ -130,14 +137,15 @@ test('every screen passes axe and fits', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'You fell' })).toBeVisible();
   await checkScreen(page, 'death');
   await box(page).press('Enter');
-  await expect(page.getByText('Room 1/4')).toBeAttached();
+  await expect(page.getByText('room 1/7')).toBeVisible(); // the Slime only comes once
 });
 
 test('a command shows its result within 50 ms on a slow device', async ({ page, isMobile }) => {
   test.skip(isMobile, 'Measured once');
   await type(page, 'git init');
   await type(page, 'git add . && git commit -m "x"');
-  await type(page, 'git switch gremlin-nest');
+  for (const line of ['git switch gremlin-nest', 'git add fire/', 'git clean -f']) await type(page, line);
+  await expect(page.getByRole('button', { name: 'End turn' })).toBeVisible();
   const client = await page.context().newCDPSession(page);
   await client.send('Emulation.setCPUThrottlingRate', { rate: 4 });
   const times: number[] = [];

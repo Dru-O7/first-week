@@ -1,42 +1,66 @@
-import { createRepo, currentBranch, editFiles, execute, executeWords } from '../engine/index';
-import type { Repo } from '../engine/index';
-import { enemyDef } from './fight';
-import { pickSome } from './random';
-import type { Content, EnemyId, RoomOption } from './types';
+import { commitById, createRepo, currentBranch, editFiles, execute, executeWords, headId, headTree } from '../engine/index';
+import type { Path, Repo, Tree } from '../engine/index';
+import type { DeckFile, RelicId, Room } from './types';
 
-export function startMap(): Repo {
-  return createRepo(new Map([['gate', { id: 'm0', line: 'open' }]]), 'enter the dungeon');
+// The map's `main` branch is the run so far. It tracks the deck, `relics/` and `rooms/`, where each cleared
+// room left its stars. Pushing it to `origin` banks them.
+
+const RELICS = 'relics/';
+const ROOMS = 'rooms/';
+
+export const relicPath = (id: RelicId): Path => `${RELICS}${id}`;
+export const relicAt = (path: Path): RelicId | null => (path.startsWith(RELICS) ? path.slice(RELICS.length) : null);
+
+const mainTree = (map: Repo): Tree => commitById(map, map.branches.get('main') ?? headId(map)).tree;
+
+export function deckOf(map: Repo): readonly DeckFile[] {
+  return [...mainTree(map)]
+    .filter(([path]) => !path.startsWith(RELICS) && !path.startsWith(ROOMS))
+    .map(([path, { line }]) => ({ path, line }))
+    .sort((a, b) => (a.path < b.path ? -1 : 1));
 }
 
-/** Commits the cleared room to its branch and brings `main` up to it. */
-export function clearRoom(map: Repo, room: string, name: string): Repo {
-  const edited = editFiles(map, [[`rooms/${room}`, { id: `m${map.commits.size}`, line: 'cleared' }]]);
-  const saved = executeWords(executeWords(edited, ['git', 'add', '.']).repo, ['git', 'commit', '-m', `Beat the ${name}`]).repo;
-  return room === 'main' ? saved : execute(saved, `git switch main && git merge ${room}`).repo;
+export const relicsOf = (map: Repo): readonly RelicId[] => [...mainTree(map).keys()].flatMap((path) => relicAt(path) ?? []);
+
+const starsIn = (tree: Tree): number =>
+  [...tree].reduce((sum, [path, { line }]) => sum + (path.startsWith(ROOMS) ? Number(line.replace('star ', '')) : 0), 0);
+
+export interface Stars {
+  readonly total: number;
+  readonly pushed: number;
 }
 
-export interface Fork {
-  readonly map: Repo;
-  readonly options: readonly RoomOption[];
-  readonly stream: number;
+export function starsOf(map: Repo): Stars {
+  const pushed = map.origin?.get('main');
+  return { total: starsIn(mainTree(map)), pushed: pushed === undefined ? 0 : starsIn(commitById(map, pushed).tree) };
 }
 
-/** Splits the path: two branches from `main`, or one when a single room is left. */
-export function openFork(content: Content, map: Repo, remaining: readonly EnemyId[], stream: number): Fork {
-  const first = map.commits.size === 2 && remaining.includes(content.firstRoom) ? [content.firstRoom] : [];
-  const [others, next] = pickSome(stream, remaining.filter((id) => !first.includes(id)), 2 - first.length);
-  const options: RoomOption[] = [];
-  let repo = map;
-  for (const enemy of [...first, ...others]) {
-    const { rooms } = enemyDef(content, enemy);
-    const branch = rooms.find((name) => !repo.branches.has(name)) ?? `${rooms[0] ?? enemy}-${repo.commits.size}`;
-    repo = executeWords(repo, ['git', 'branch', branch]).repo;
-    options.push({ branch, enemy });
-  }
-  return { map: repo, options, stream: next };
+export function startMap(deck: readonly DeckFile[]): Repo {
+  return createRepo(new Map(deck.map(({ path, line }) => [path, { id: `m-${path}`, line }])), 'enter the dungeon', true);
 }
 
-export function chosenRoom(map: Repo, options: readonly RoomOption[]): RoomOption | null {
+/** Puts files on the map's floor. They're untracked until someone stages them. */
+export function lay(map: Repo, files: readonly DeckFile[]): Repo {
+  return editFiles(map, files.map(({ path, line }) => [path, { id: `m${map.commits.size}-${path}`, line }]));
+}
+
+const runWords = (map: Repo, ...words: readonly string[]): Repo => executeWords(map, ['git', ...words]).repo;
+
+/** Commits what's staged on the branch HEAD is on. */
+export const save = (map: Repo, message: string): Repo => runWords(map, 'commit', '-m', message);
+
+/** Commits the cleared room to its branch, stars included, and brings `main` up to it. */
+export function clearRoom(map: Repo, room: Room, message: string, stars: number): Repo {
+  const path = `${ROOMS}${room.branch}`;
+  const saved = save(runWords(lay(map, [{ path, line: `star ${stars}` }]), 'add', path), message);
+  return room.branch === 'main' ? saved : execute(saved, `git switch main && git merge ${room.branch}`).repo;
+}
+
+/** Splits the path: one new branch from `main` for each room. */
+export const openPaths = (map: Repo, options: readonly Room[]): Repo =>
+  options.reduce((repo, { branch }) => runWords(repo, 'branch', branch), map);
+
+export function chosenRoom(map: Repo, options: readonly Room[]): Room | null {
   const here = currentBranch(map);
   return options.find(({ branch }) => branch === here) ?? null;
 }
@@ -44,4 +68,17 @@ export function chosenRoom(map: Repo, options: readonly RoomOption[]): RoomOptio
 /** The player may look around and make branches, but the dungeon's own paths stay where they are. */
 export function keepsPaths(before: Repo, after: Repo): boolean {
   return after.commits.size === before.commits.size && [...before.branches].every(([name, id]) => after.branches.get(name) === id);
+}
+
+export interface Staged {
+  readonly added: readonly Path[];
+  readonly removed: readonly Path[];
+}
+
+export function stagedOn(map: Repo): Staged {
+  const head = headTree(map);
+  return {
+    added: [...map.index.keys()].filter((path) => !head.has(path)),
+    removed: [...head.keys()].filter((path) => !map.index.has(path)),
+  };
 }

@@ -1,7 +1,8 @@
-import { COMMAND_NAMES, currentBranch, headId, quoteWords, reachable, tokenize } from '../game/index';
+import { COMMAND_NAMES, currentBranch, deckOf, headId, quoteWords, reachable, tokenize } from '../game/index';
 import type { Repo, RunState } from '../game/index';
 
 export function repoOf(run: RunState): Repo {
+  if (run.phase.kind === 'puzzle') return run.phase.puzzle.repo;
   return run.phase.kind === 'fight' || run.phase.kind === 'dead' ? run.phase.fight.repo : run.map;
 }
 
@@ -47,9 +48,9 @@ const recentCommits = (run: RunState): readonly string[] => {
 };
 
 const ARGUMENTS: Readonly<Record<string, Candidates>> = {
-  add: (run) => ['.', ...withFolders(changed(run).loose)],
+  add: (run) => (run.phase.kind === 'reward' ? run.phase.paths : ['.', ...withFolders(changed(run).loose)]),
   restore: (run, words) => (words.includes('--staged') ? ['.', ...withFolders(changed(run).staged)] : ['--staged', '.', ...changed(run).loose]),
-  rm: (run) => knownPaths(repoOf(run)),
+  rm: (run) => (run.phase.kind === 'camp' ? deckOf(run.map).map(({ path }) => path) : knownPaths(repoOf(run))),
   clean: () => ['-f', '-n'],
   commit: () => ['-m', '-am', '--amend'],
   diff: (run) => ['--staged', ...changed(run).loose],
@@ -91,6 +92,11 @@ function poolFor(run: RunState, done: readonly string[]): readonly string[] {
 
 /** What could come next, for the word being typed. Only the last command of a chain is completed. */
 export function completions(run: RunState, input: string): readonly Completion[] {
+  const edit = /^edit (\S*)$/.exec(input);
+  if (edit) {
+    const paths = deckOf(run.map).map(({ path }) => path);
+    return paths.filter((path) => path.startsWith(edit[1] ?? '')).map((path) => ({ label: path, text: `edit ${path}` }));
+  }
   const chain = input.lastIndexOf('&&');
   const start = chain < 0 ? 0 : chain + 2;
   const lead = chain < 0 ? '' : `${input.slice(0, start)} `;

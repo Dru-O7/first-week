@@ -15,7 +15,8 @@
   const choices = $derived(text.trim() === '' ? [] : app.complete(text).slice(0, 14));
   const run = $derived(view.run);
   const inFight = $derived(run?.phase === 'fight');
-  const over = $derived(run?.phase === 'dead' || run?.phase === 'cleared');
+  const withFiles = $derived(inFight || run?.phase === 'puzzle');
+  const over = $derived(view.run !== null && view.run.ending !== null);
 
   interface Starter {
     readonly label: string;
@@ -23,7 +24,10 @@
   }
   const starters = $derived.by((): readonly Starter[] => {
     if (view.screen === 'title' || over) return [];
-    if (run?.scene.kind === 'path') return run.scene.doors.map((door) => ({ label: `git switch ${door.branch}`, text: `git switch ${door.branch}` }));
+    const same = (line: string): Starter => ({ label: line, text: line });
+    if (run?.offers.length) return [...run.offers.map(({ path }) => same(`git add ${path}`)), same('skip')];
+    if (run?.camp) return run.camp.pushed ? [same('rest'), { label: 'edit', text: 'edit ' }, { label: 'git rm', text: 'git rm ' }] : [same('git push')];
+    if (run?.scene.kind === 'path') return run.scene.doors.map((door) => same(`git switch ${door.branch}`));
     return [
       { label: 'git add', text: 'git add ' },
       { label: 'git commit', text: `git commit -m "${suggestMessage(view.log.length)}"` },
@@ -163,17 +167,17 @@
           {#each showMore ? extras : starters as starter (starter.label)}
             <button type="button" onclick={() => fill(starter.text)}>{starter.label}</button>
           {/each}
-          {#if inFight}<button type="button" aria-expanded={showMore} onclick={() => (showMore = !showMore)}>{showMore ? 'less' : 'more'}</button>{/if}
+          {#if withFiles}<button type="button" aria-expanded={showMore} onclick={() => (showMore = !showMore)}>{showMore ? 'less' : 'more'}</button>{/if}
         {:else}
           {#each choices as choice (choice.label)}
             <button type="button" onclick={() => fill(choice.text)}>{choice.label}</button>
           {/each}
         {/if}
       </div>
-      {#if inFight && run}
+      {#if withFiles && run}
         <div class="turn">
           {#if run.undoLeft !== 'none'}<button type="button" disabled={!run.canUndo} onclick={() => app.undo()}>Undo</button>{/if}
-          <button type="button" class="end" onclick={() => app.endTurn()}>End turn</button>
+          {#if inFight}<button type="button" class="end" onclick={() => app.endTurn()}>End turn</button>{/if}
         </div>
       {/if}
     </div>

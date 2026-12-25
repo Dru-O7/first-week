@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { App, AppView, FileFact, RunView } from '../app/index';
   import Battlefield from './Battlefield.svelte';
+  import Camp from './Camp.svelte';
   import CommandBar from './CommandBar.svelte';
   import Dialog from './Dialog.svelte';
   import Duck from './Duck.svelte';
@@ -8,7 +9,10 @@
   import EnemyPanel from './EnemyPanel.svelte';
   import Menu from './Menu.svelte';
   import MessageBox from './MessageBox.svelte';
+  import Offers from './Offers.svelte';
   import Output from './Output.svelte';
+  import Puzzle from './Puzzle.svelte';
+  import Relics from './Relics.svelte';
   import Sprite from './Sprite.svelte';
   import TextView from './TextView.svelte';
   import Trays from './Trays.svelte';
@@ -19,7 +23,7 @@
 
   let text = $state('');
   let bar = $state<CommandBar>();
-  let open = $state<'menu' | 'log' | null>(null);
+  let open = $state<'menu' | 'log' | 'relics' | null>(null);
   let screenHeight = $state(0);
 
   // The winning blow plays on the old battlefield for a moment. Typing or tapping skips ahead.
@@ -93,12 +97,16 @@
       <span class="stat focus"><Sprite name="focus" /><span>Focus {run.focus}/{run.maxFocus}</span></span>
       {#if scene.kind === 'fight' && scene.block > 0}<span class="stat block"><Sprite name="guard" /><span><span class="word">Block&nbsp;</span>{scene.block}</span></span>{/if}
     {/if}
-    <span class={['stat', 'room', { fighting: run.phase === 'fight' }]}>Room {run.room}/{run.rooms}</span>
+    <span class={['stat', 'stars', { fighting: run.phase === 'fight' }]} title={run.stars.unpushed > 0 ? 'Stars that are not pushed are lost when you fall' : undefined}>
+      <Sprite name="star" /><span><span class="word">Stars&nbsp;</span>{run.stars.total}{#if run.stars.unpushed > 0}<span class="unpushed">, {run.stars.unpushed} not pushed</span>{/if}</span>
+    </span>
+    {#if run.relics.length > 0}<button type="button" class="menu relics" onclick={() => (open = 'relics')}><span class="relic"><Sprite name="relic" /></span><span><span class="word">Relics&nbsp;</span>{run.relics.length}</span></button>{/if}
+    <span class={['stat', 'room', { fighting: run.phase === 'fight' }]}><span class="act">Act 1,&nbsp;</span>{run.room === 0 ? 'the way in' : `room ${run.room}/${run.rooms}`}</span>
     <button type="button" class="menu" onclick={() => (open = 'menu')}>Menu</button>
   </header>
 
   <main>
-    <div class={['stage', { fight: scene.kind === 'fight', over: run.ending !== null && !finale }]}>
+    <div class={['stage', { fight: scene.kind === 'fight', over: run.ending !== null && !finale, tucked: !finale && (run.offers.length > 0 || run.camp !== null || run.puzzle?.kind === 'lesson') }]}>
       {#if view.textView}
         <TextView {scene} ondoor={(branch) => bar?.fill(`git switch ${branch}`)} />
       {:else}
@@ -113,7 +121,14 @@
     </div>
     {#if run.ending && !finale}
       <Ending ending={run.ending} onagain={() => app.newRun()} />
-    {:else if run.phase === 'fight'}
+    {:else if finale}
+      <p class="sr-only">The enemy falls.</p>
+    {:else if run.offers.length > 0}
+      <Offers offers={run.offers} onfill={(command) => bar?.fill(command)} />
+    {:else if run.camp}
+      <Camp camp={run.camp} onfill={(command) => bar?.fill(command)} />
+    {:else if run.phase === 'fight' || run.puzzle}
+      {#if run.puzzle && run.scene.kind === 'puzzle'}<Puzzle puzzle={run.puzzle} now={run.scene.graph} goal={run.scene.goal} />{/if}
       <Trays {run} onpick={pick} onside={(file, side) => bar?.fill(`git checkout --${side} ${file.path}`)} />
     {/if}
   </main>
@@ -130,6 +145,7 @@
 </div>
 
 {#if open === 'menu'}<Menu {app} {view} onclose={() => (open = null)} />{/if}
+{#if open === 'relics'}<Relics relics={run.relics} onclose={() => (open = null)} />{/if}
 {#if open === 'log'}
   <Dialog title="Log" onclose={() => (open = null)}>
     <div class="log">
@@ -173,11 +189,21 @@
   .block {
     color: var(--moss);
   }
+  .stars {
+    color: var(--coin);
+  }
   .stat > span {
     color: var(--bone);
   }
+  .unpushed {
+    color: var(--dust);
+  }
   .room {
+    gap: 0;
     margin-left: auto;
+  }
+  .room,
+  .room > .act {
     color: var(--dust);
   }
   .menu {
@@ -186,6 +212,11 @@
     border: 0;
     background: none;
     text-decoration: underline;
+  }
+  .relics {
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
   main {
     display: flex;
@@ -291,7 +322,11 @@
     .stage {
       margin-block: 0;
     }
+    .unpushed,
+    .act,
     .stage.over,
+    .stage.tucked,
+    .stars.fighting,
     .room.fighting {
       display: none;
     }

@@ -3,9 +3,12 @@ import type { CommitId, FileVersion, Path, Repo } from '../engine/index';
 import { bugsIn } from './combat';
 import { enemyDef, enemyHp, nextMove } from './fight';
 import { effect, folderOf } from './lines';
-import { strikeStrength } from './modes';
+import { deckOf, relicAt, starsOf } from './map';
+import { MODES, strikeStrength } from './modes';
+import { goalsOf, hintOf, puzzleDef } from './puzzle';
+import type { GoalFact } from './puzzle';
 import { dispatch } from './run';
-import type { Content, FightState, GameEvent, Move, RoomOption, RunState } from './types';
+import type { Content, DeckFile, FightState, GameEvent, Move, Phase, PuzzleHint, PuzzleState, RelicId, Room, RunState } from './types';
 
 export interface FileFact {
   readonly path: Path;
@@ -36,7 +39,9 @@ export interface EnemyFact {
   readonly maxHp: number;
   readonly armour: number;
   readonly beaten: boolean;
+  readonly elite: boolean;
   readonly next: Intent;
+  readonly then: Intent | null; // with the Blame relic
 }
 
 export interface BugFact {
@@ -54,8 +59,23 @@ export interface CommitForecast {
   readonly hidden: number;
 }
 
+export interface Offer extends DeckFile {
+  readonly relic: RelicId | null;
+}
+
+export interface PuzzleFact {
+  readonly id: string;
+  readonly kind: 'lesson' | 'incident';
+  readonly name: string;
+  readonly story: string;
+  readonly goals: readonly GoalFact[];
+  readonly hint: PuzzleHint | null;
+}
+
 export interface Situation {
-  readonly phase: 'fight' | 'fork' | 'dead' | 'cleared';
+  readonly phase: Phase['kind'];
+  readonly hp: number;
+  readonly maxHp: number;
   readonly beaten: number; // enemies beaten this run
   readonly turn: number;
   readonly focus: number;
@@ -65,11 +85,16 @@ export interface Situation {
   readonly enemies: readonly EnemyFact[];
   readonly branch: string | null; // null when HEAD is detached
   readonly paused: 'merge' | 'cherry-pick' | 'revert' | 'rebase' | null;
-  readonly options: readonly RoomOption[];
+  readonly options: readonly Room[];
+  readonly offers: readonly Offer[]; // lying on the floor after a fight
+  readonly camp: { readonly pushed: boolean; readonly stars: number; readonly deck: readonly DeckFile[] } | null; // stars not banked yet
+  readonly puzzle: PuzzleFact | null;
   readonly forecast: CommitForecast | null; // what a commit would do right now
 }
 
-export function factOf(fight: FightState, path: Path, file: FileVersion | null, before: string | null, state: FileFact['state']): FileFact {
+type Desk = Pick<PuzzleState, 'repo' | 'hidden'>; // a repository with some unread cards
+
+export function factOf(fight: Desk, path: Path, file: FileVersion | null, before: string | null, state: FileFact['state']): FileFact {
   const hidden = file !== null && fight.hidden.includes(file.id);
   const line = hidden ? '???' : (file?.line ?? '');
   const read = (name: 'burn' | 'block' | 'chill' | 'hurt'): number => effect(line, name);
@@ -79,7 +104,7 @@ export function factOf(fight: FightState, path: Path, file: FileVersion | null, 
   };
 }
 
-function filesOf(fight: FightState): readonly FileFact[] {
+function filesOf(fight: Desk): readonly FileFact[] {
   const { repo } = fight;
   const committed = headTree(repo);
   const { staged, unstaged, untracked } = statusOf(repo, committed);
@@ -95,11 +120,11 @@ function filesOf(fight: FightState): readonly FileFact[] {
   ];
 }
 
-function readIntent(run: RunState, fight: FightState, move: Move, chill: number): Intent {
+function readIntent(run: RunState, move: Move, softened: number): Intent {
   switch (move.kind) {
     case 'strike': {
       const strength = strikeStrength(run.mode, move.amount);
-      return { kind: 'strike', strength, loss: Math.max(0, strength - chill - fight.block) };
+      return { kind: 'strike', strength, loss: Math.max(0, strength - softened) };
     }
     case 'git':
       return move;
@@ -113,10 +138,12 @@ function readIntent(run: RunState, fight: FightState, move: Move, chill: number)
 function enemiesOf(content: Content, run: RunState, fight: FightState): readonly EnemyFact[] {
   return fight.enemies.map((enemy) => {
     const def = enemyDef(content, enemy.def);
+    const next = nextMove(enemy);
     return {
-      id: def.id, name: def.name, branch: enemy.branch, armour: def.armour, maxHp: def.hp, beaten: enemy.beaten,
-      hp: enemyHp(content, fight.repo, enemy),
-      next: readIntent(run, fight, nextMove(content, enemy), enemy.chill),
+      id: def.id, name: def.name, branch: enemy.branch, armour: enemy.armour, maxHp: enemy.maxHp, beaten: enemy.beaten, elite: enemy.elite,
+      hp: enemyHp(fight, fight.repo, enemy),
+      next: readIntent(run, next, enemy.chill + fight.block),
+      then: fight.rules.foresight ? readIntent(run, nextMove(enemy, 1), next.kind === 'strike' ? 0 : enemy.chill) : null,
     };
   });
 }
@@ -146,7 +173,7 @@ export function preview(content: Content, run: RunState, line: string): Preview 
   const { events } = dispatch(content, run, { type: 'line', text: line });
   const cost = events.reduce((sum, event) => sum + (event.type === 'command' ? event.cost : 0), 0);
   const noFocus = events.some((event) => event.type === 'refused' && event.why === 'no-focus');
-  const ok = events.length > 0 && events.every((event) => (event.type === 'command' ? event.ok : event.type !== 'refused'));
+  const ok = events.length > 0 && events.every((event) => (event.type === 'command' ? event.ok : event.type !== 'refused' && event.type !== 'hooked'));
   return { cost: noFocus ? cost + 1 : cost, ok, blockedBy: noFocus ? 'no-focus' : null, events };
 }
 
@@ -166,21 +193,48 @@ function forecast(content: Content, run: RunState, fight: FightState): CommitFor
   };
 }
 
+function puzzleFact(content: Content, puzzle: PuzzleState): PuzzleFact {
+  const { id, kind, name, story } = puzzleDef(content, puzzle.id);
+  return { id, kind, name, story, goals: goalsOf(content, puzzle), hint: hintOf(content, puzzle) };
+}
+
 /** Everything the Duck, the help text and the screen need to know, already worked out. */
 export function situationOf(content: Content, run: RunState): Situation {
-  const { phase } = run;
-  if (phase.kind === 'fork' || phase.kind === 'cleared') {
-    return {
-      phase: phase.kind, beaten: run.beaten.length, turn: 0, focus: 0, block: 0, files: [], bugs: [], enemies: [], paused: null, forecast: null,
-      branch: currentBranch(run.map), options: phase.kind === 'fork' ? phase.options : [],
-    };
+  const { phase, map } = run;
+  if (phase.kind === 'fight' || phase.kind === 'dead') return fightSituation(content, run, phase.fight, phase.kind);
+  const between: Situation = {
+    phase: phase.kind, hp: run.hp, maxHp: MODES[run.mode].hp, beaten: run.beaten.length, turn: 0, focus: 0, block: 0,
+    files: [], bugs: [], enemies: [], paused: null, forecast: null, branch: currentBranch(map), options: [], offers: [], camp: null, puzzle: null,
+  };
+  switch (phase.kind) {
+    case 'fork':
+      return { ...between, options: phase.options };
+    case 'reward': {
+      const offers = phase.paths.flatMap((path) => {
+        const line = map.workingTree.get(path)?.line;
+        return line === undefined ? [] : [{ path, line, relic: relicAt(path) }];
+      });
+      return { ...between, offers };
+    }
+    case 'camp': {
+      const { total, pushed } = starsOf(map);
+      return { ...between, camp: { pushed: phase.pushed, stars: total - pushed, deck: deckOf(map) } };
+    }
+    case 'puzzle': {
+      const { puzzle } = phase;
+      const { repo } = puzzle;
+      return { ...between, files: filesOf(puzzle), branch: currentBranch(repo), paused: repo.inProgress?.kind ?? null, puzzle: puzzleFact(content, puzzle) };
+    }
+    default:
+      return between;
   }
-  return fightSituation(content, run, phase.fight, phase.kind);
 }
 
 export function fightSituation(content: Content, run: RunState, fight: FightState, phase: 'fight' | 'dead'): Situation {
   return {
     phase,
+    hp: run.hp,
+    maxHp: MODES[run.mode].hp,
     beaten: run.beaten.length,
     turn: fight.turn,
     focus: fight.focus,
@@ -191,6 +245,9 @@ export function fightSituation(content: Content, run: RunState, fight: FightStat
     branch: currentBranch(fight.repo),
     paused: fight.repo.inProgress?.kind ?? null,
     options: [],
+    offers: [],
+    camp: null,
+    puzzle: null,
     forecast: phase === 'fight' ? forecast(content, run, fight) : null,
   };
 }

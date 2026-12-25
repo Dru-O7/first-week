@@ -59,6 +59,7 @@ export interface Repo {
   readonly stash: readonly StashEntry[];
   readonly reflog: readonly ReflogEntry[]; // newest first
   readonly inProgress: InProgress | null;
+  readonly ignore: readonly string[]; // patterns such as *.bug, as in .gitignore
 }
 
 /** Why a command was refused or paused, for help text. Git's own words are in `output`. */
@@ -69,6 +70,7 @@ export type GitProblem =
   | { readonly kind: 'unused-command'; readonly name: string }
   | { readonly kind: 'unsupported-option'; readonly command: string; readonly option: string }
   | { readonly kind: 'usage'; readonly command: string }
+  | { readonly kind: 'ignored-path'; readonly path: Path }
   | { readonly kind: 'pathspec'; readonly spec: string; readonly command: string }
   | { readonly kind: 'bad-revision'; readonly name: string }
   | { readonly kind: 'needs-detach'; readonly name: string }

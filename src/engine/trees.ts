@@ -1,3 +1,4 @@
+import { globMatches } from './pathspec';
 import type { Conflict, FileVersion, Path, Repo, Tree } from './types';
 
 export const EMPTY_TREE: Tree = new Map();
@@ -58,26 +59,38 @@ export function trackedPaths(repo: Repo): readonly Path[] {
   return allPaths(repo.index, conflictsOf(repo));
 }
 
-export function untrackedPaths(repo: Repo): readonly Path[] {
+/** Ignore patterns have no slash here, so they match a file's name in any folder. */
+export function matchesIgnore(repo: Repo, path: Path): boolean {
+  return repo.ignore.some((pattern) => globMatches(pattern, path.slice(path.lastIndexOf('/') + 1)));
+}
+
+function notInIndex(repo: Repo): readonly Path[] {
   const conflicts = conflictsOf(repo);
   return [...repo.workingTree.keys()].filter((path) => !repo.index.has(path) && !conflicts.has(path)).sort();
 }
+
+/** Ignoring only applies to files Git isn't tracking yet. */
+export const untrackedPaths = (repo: Repo): readonly Path[] => notInIndex(repo).filter((path) => !matchesIgnore(repo, path));
+export const ignoredPaths = (repo: Repo): readonly Path[] => notInIndex(repo).filter((path) => matchesIgnore(repo, path));
 
 export interface Status {
   readonly staged: readonly Change[];
   readonly unstaged: readonly Change[];
   readonly untracked: readonly Path[];
+  readonly ignored: readonly Path[];
   readonly unmerged: readonly Path[];
 }
 
 export function statusOf(repo: Repo, headTree: Tree): Status {
   const conflicts = conflictsOf(repo);
   const untracked = untrackedPaths(repo);
-  const hidden = new Set([...untracked, ...conflicts.keys()]);
+  const ignored = ignoredPaths(repo);
+  const hidden = new Set([...untracked, ...ignored, ...conflicts.keys()]);
   return {
     staged: compareTrees(headTree, repo.index).filter(({ path }) => !conflicts.has(path)),
     unstaged: compareTrees(repo.index, repo.workingTree).filter(({ path }) => !hidden.has(path)),
     untracked,
+    ignored,
     unmerged: [...conflicts.keys()].sort(),
   };
 }

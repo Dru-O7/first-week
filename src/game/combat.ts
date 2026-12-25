@@ -14,9 +14,9 @@ export function changedFiles(repo: Repo, commit: Commit): readonly FileEntry[] {
 
 /**
  * Damage is worked out from history, never stored. `start` holds the commits that were on this enemy's
- * branch when the fight began. Rewinding a commit takes its damage away, and no file version counts twice.
+ * branch when the fight began. `signed` lets commits of one file ignore armour. Rewinding a commit takes its damage away, and no file version counts twice.
  */
-export function damageHistory(repo: Repo, branch: string, start: ReadonlySet<CommitId>, armour = 0): readonly Hit[] {
+export function damageHistory(repo: Repo, branch: string, start: ReadonlySet<CommitId>, armour = 0, signed = false): readonly Hit[] {
   const tip = repo.branches.get(branch);
   if (tip === undefined) return [];
   const seen = new Set<VersionId>();
@@ -25,10 +25,12 @@ export function damageHistory(repo: Repo, branch: string, start: ReadonlySet<Com
   const hits: Hit[] = [];
   for (const commit of reachable(repo, tip)) {
     if (start.has(commit.id) || commit.parents.length > 1) continue;
-    const fresh = changedFiles(repo, commit).filter(([, file]) => !seen.has(file.id));
+    const changes = changedFiles(repo, commit);
+    const fresh = changes.filter(([, file]) => !seen.has(file.id));
     for (const [, file] of fresh) seen.add(file.id);
+    const pierces = signed && changes.length === 1;
     const burn = total(fresh, 'burn');
-    if (burn > 0) hits.push({ commit: commit.id, damage: Math.max(0, burn - armour) });
+    if (burn > 0) hits.push({ commit: commit.id, damage: Math.max(0, burn - (pierces ? 0 : armour)) });
   }
   return hits;
 }
@@ -50,6 +52,11 @@ export function oneTimeEffect(repo: Repo, commits: readonly CommitId[], name: 'b
     amount += total(fresh, name);
   }
   return { amount, seen: [...known] };
+}
+
+/** The bugs a commit brings in. */
+export function newBugs(repo: Repo, commit: Commit): readonly FileEntry[] {
+  return changedFiles(repo, commit).filter(([, file]) => effect(file.line, 'hurt') > 0);
 }
 
 /** Every `hurt` line in the current commit. */

@@ -22,6 +22,8 @@ export interface EnemyDef {
   readonly moves: readonly Move[];
   readonly prompt: string; // the name in front of the commands it types
   readonly rooms: readonly string[]; // branch names for its room on the map
+  readonly lair: string; // the branch name when it's an elite
+  readonly needs: readonly PuzzleId[]; // the lessons that teach what beats it
   /** A scripted first turn, with its own small deck. */
   readonly opening?: {
     readonly deck: readonly DeckFile[];
@@ -30,12 +32,105 @@ export interface EnemyDef {
   };
 }
 
+/** Something to win. `stars` is how many banked stars it takes before it can turn up. */
+export interface DraftFile extends DeckFile {
+  readonly stars: number;
+}
+
+/** What relics change. A run adds up the powers of every relic it holds. */
+export interface Powers {
+  readonly ignore?: readonly string[]; // patterns Git leaves alone
+  readonly files?: number; // more changed files per turn
+  readonly space?: number; // more room in the working tree
+  readonly ci?: number; // block for every commit without bugs
+  readonly hook?: boolean; // stops the first commit with a bug
+  readonly signed?: boolean; // a commit of one file ignores armour
+  readonly foresight?: boolean; // shows two moves
+  readonly charm?: boolean; // dying rewinds the fight, once
+}
+
+export type RelicId = string;
+export interface RelicDef {
+  readonly id: RelicId;
+  readonly name: string;
+  readonly effect: string;
+  readonly real: string; // what it is outside the game, in one sentence
+  readonly stars: number;
+  readonly powers: Powers;
+}
+
+// ---- Lessons and incidents: small repositories with a goal and no enemy ----
+
+export type PuzzleId = string;
+
+/** A fact about a puzzle's repository, as data. */
+export type Check =
+  | { readonly kind: 'committed'; readonly path: Path; readonly line: string | null } // in the current commit; null: not there
+  | { readonly kind: 'working'; readonly path: Path; readonly line: string | null } // in the working tree
+  | { readonly kind: 'staged'; readonly path: Path; readonly is: boolean }
+  | { readonly kind: 'read' } // nothing is shown as ??? any more
+  | { readonly kind: 'kept' } // no commit from the start has left the history
+  | { readonly kind: 'never'; readonly path: Path }; // in no commit behind HEAD
+
+export interface Goal {
+  readonly say: string;
+  readonly all: readonly Check[];
+}
+
+export interface PuzzleHint {
+  readonly when: readonly Check[];
+  readonly say: string;
+  readonly command: string;
+}
+
+export type PuzzleStep =
+  | { readonly kind: 'edit'; readonly path: Path; readonly line: string; readonly hidden?: boolean }
+  | { readonly kind: 'run'; readonly line: string };
+
+export interface PuzzlePlan {
+  readonly files: readonly DeckFile[]; // the first commit
+  readonly steps: readonly PuzzleStep[]; // what happened before the player walked in
+  readonly goals: readonly Goal[];
+  readonly hints: readonly PuzzleHint[]; // the first one that fits is the next step
+}
+
+export type Pick1 = <T>(items: readonly [T, ...T[]]) => T;
+
+export interface PuzzleDef {
+  readonly id: PuzzleId;
+  readonly kind: 'lesson' | 'incident';
+  readonly name: string;
+  readonly story: string;
+  readonly room: string; // its branch on the map; lessons have none of their own
+  readonly build: (pick: Pick1) => PuzzlePlan;
+}
+
+export interface PuzzleState {
+  readonly id: PuzzleId;
+  readonly roll: number; // rebuilds the same plan
+  readonly repo: Repo;
+  readonly hidden: readonly VersionId[];
+  readonly start: readonly CommitId[];
+}
+
+export interface Act {
+  readonly enemies: readonly EnemyId[];
+  readonly opener: EnemyId; // always offered at the first fork
+  readonly boss: EnemyId;
+  readonly incidents: readonly PuzzleId[];
+  readonly camps: readonly string[]; // branch names
+  readonly lastCamp: string;
+  readonly chests: readonly string[];
+}
+
 export interface Content {
   readonly enemies: Readonly<Record<EnemyId, EnemyDef>>;
-  readonly firstEnemy: EnemyId;
-  readonly path: readonly EnemyId[]; // the enemies after the first one
-  readonly firstRoom: string; // always offered at the first fork
+  readonly firstEnemy: EnemyId; // only met on a first run
+  readonly act: Act;
   readonly deck: readonly DeckFile[];
+  readonly drafts: readonly DraftFile[];
+  readonly relics: Readonly<Record<RelicId, RelicDef>>;
+  readonly puzzles: Readonly<Record<PuzzleId, PuzzleDef>>;
 }
 
 export interface Streams {
@@ -49,13 +144,29 @@ export interface EnemyState {
   readonly def: EnemyId;
   readonly branch: string;
   readonly start: readonly CommitId[]; // commits on its branch when the fight began
+  readonly elite: boolean;
+  readonly maxHp: number;
+  readonly armour: number;
+  readonly moves: readonly Move[];
   readonly beaten: boolean;
   readonly step: number; // how many moves it has made
   readonly chill: number;
   readonly chillSeen: readonly VersionId[];
 }
 
+/** The numbers a fight is played with, once relics are counted. */
+export interface FightRules {
+  readonly focus: number;
+  readonly files: number; // that change each turn
+  readonly space: number; // most changed files at once
+  readonly ci: number;
+  readonly hook: boolean; // still waiting to stop a commit
+  readonly signed: boolean;
+  readonly foresight: boolean;
+}
+
 export interface FightState {
+  readonly rules: FightRules;
   readonly repo: Repo;
   readonly enemies: readonly EnemyState[];
   readonly deck: readonly DeckFile[];
@@ -68,10 +179,12 @@ export interface FightState {
   readonly nextVersion: number;
 }
 
-export interface RoomOption {
-  readonly branch: string;
-  readonly enemy: EnemyId;
-}
+/** A room on the map. `branch` is the name of the path that leads to it. */
+export type Room =
+  | { readonly kind: 'fight' | 'boss'; readonly branch: string; readonly enemy: EnemyId }
+  | { readonly kind: 'elite'; readonly branch: string; readonly enemy: EnemyId; readonly extra: Move }
+  | { readonly kind: 'incident'; readonly branch: string; readonly puzzle: PuzzleId }
+  | { readonly kind: 'camp' | 'chest'; readonly branch: string };
 
 export interface LoggedCommit {
   readonly id: CommitId;
@@ -79,33 +192,58 @@ export interface LoggedCommit {
   readonly enemy: EnemyId;
 }
 
+export interface LostWork {
+  readonly lost: readonly Path[]; // uncommitted files an enemy command destroyed
+  readonly lostTo: string | null; // that command
+  readonly turn: number;
+}
+
 export interface DeathCause {
   readonly enemy: EnemyId;
   readonly by: 'strike' | 'bugs';
-  readonly lost: readonly Path[]; // uncommitted files an enemy command destroyed in this fight
-  readonly lostTo: string | null; // that command
+  readonly lost: readonly Path[]; // when it happened in the last two turns
+  readonly lostTo: string | null;
   readonly away: string | null; // where HEAD was, when that wasn't the enemy's branch
 }
 
 export type Phase =
   | { readonly kind: 'fight'; readonly fight: FightState }
-  | { readonly kind: 'fork'; readonly options: readonly RoomOption[] }
+  | { readonly kind: 'fork'; readonly options: readonly Room[] }
+  | { readonly kind: 'reward'; readonly paths: readonly Path[] } // untracked files on the map: stage one to take it
+  | { readonly kind: 'camp'; readonly pushed: boolean }
+  | { readonly kind: 'puzzle'; readonly puzzle: PuzzleState }
   | { readonly kind: 'dead'; readonly cause: DeathCause; readonly fight: FightState }
-  | { readonly kind: 'cleared' };
+  | { readonly kind: 'cleared' }
+  | { readonly kind: 'practised' }; // the end of a visit to the lesson rooms
+
+/** What the player brings along from earlier runs. */
+export interface RunStart {
+  readonly firstRun: boolean; // opens with the Slime
+  readonly learned: readonly PuzzleId[];
+  readonly stars: number; // banked so far
+  readonly practice: EnemyId | null; // only this enemy's lessons, then home
+}
 
 export interface RunCore {
   readonly seed: string;
   readonly mode: Mode;
+  readonly start: RunStart;
   readonly hp: number;
+  readonly focus: number; // per turn
   readonly streams: Streams;
-  readonly deck: readonly DeckFile[];
+  /** The map is a repository. Its `main` holds the deck, the relics and the stars. */
   readonly map: Repo;
-  readonly room: string; // the map branch of the current or last room
-  readonly remaining: readonly EnemyId[];
+  readonly plan: readonly (readonly Room[])[]; // the act's seven steps
+  readonly cleared: number; // steps done
+  readonly room: Room; // the current or last one
+  readonly fresh: readonly Path[]; // drafted files that haven't turned up in a fight yet
+  readonly learned: readonly PuzzleId[];
   readonly beaten: readonly EnemyId[];
   readonly phase: Phase;
+  readonly entry: Pick<RunCore, 'hp' | 'streams' | 'fresh'> | null; // how this fight began
+  readonly charmUsed: boolean;
   readonly commits: readonly LoggedCommit[];
-  readonly lost: Pick<DeathCause, 'lost' | 'lostTo'>;
+  readonly lost: LostWork;
   readonly gudUsed: boolean;
 }
 
@@ -124,7 +262,8 @@ export type Action =
   | { readonly type: 'end-turn' }
   | { readonly type: 'undo' };
 
-export type Refusal = 'no-focus' | 'too-long' | 'message-too-long' | 'path-fixed' | 'run-over' | 'no-undo' | 'no-turn';
+export type Refusal = 'no-focus' | 'too-long' | 'message-too-long' | 'path-fixed' | 'run-over' | 'no-undo' | 'no-turn'
+  | 'one-only' | 'stay-here' | 'no-connection' | 'push-first' | 'not-in-deck' | 'only-at-camp' | 'nothing-to-skip';
 export type Secret = 'gud' | 'gud-again' | 'sudo' | 'rm-rf';
 
 /** What happened, in order. The UI plays these back and never works out a rule. */
@@ -143,12 +282,25 @@ export type GameEvent =
   | { readonly type: 'bug-pain'; readonly amount: number; readonly paths: readonly Path[] }
   | { readonly type: 'strike'; readonly enemy: number; readonly amount: number; readonly absorbed: number; readonly chilled: number }
   | { readonly type: 'enemy-command'; readonly enemy: number; readonly line: string; readonly ok: boolean; readonly output: readonly string[]; readonly lost: readonly Path[] }
-  | { readonly type: 'dropped'; readonly enemy: number; readonly path: Path | null }
+  | { readonly type: 'dropped'; readonly enemy: number; readonly path: Path | null; readonly ignored: boolean }
   | { readonly type: 'disguised'; readonly enemy: number }
   | { readonly type: 'drawn'; readonly paths: readonly Path[] }
   | { readonly type: 'won'; readonly enemy: EnemyId; readonly fight: FightState }
-  | { readonly type: 'fork'; readonly options: readonly RoomOption[] }
-  | { readonly type: 'entered'; readonly enemy: EnemyId }
+  | { readonly type: 'hooked'; readonly line: string; readonly paths: readonly Path[] }
+  | { readonly type: 'rewound' }
+  | { readonly type: 'fork'; readonly options: readonly Room[] }
+  | { readonly type: 'entered'; readonly enemy: EnemyId; readonly elite: boolean }
+  | { readonly type: 'puzzle'; readonly id: PuzzleId }
+  | { readonly type: 'solved'; readonly id: PuzzleId; readonly learned: boolean }
+  | { readonly type: 'reward'; readonly paths: readonly Path[] }
+  | { readonly type: 'took'; readonly path: Path; readonly line: string }
+  | { readonly type: 'skipped' }
+  | { readonly type: 'camp' }
+  | { readonly type: 'banked'; readonly stars: number }
+  | { readonly type: 'rested'; readonly amount: number }
+  | { readonly type: 'sharpened'; readonly path: Path; readonly line: string }
+  | { readonly type: 'dropped-file'; readonly path: Path }
+  | { readonly type: 'practised' }
   | { readonly type: 'died'; readonly cause: DeathCause }
   | { readonly type: 'cleared' }
   | { readonly type: 'undone'; readonly line: string };

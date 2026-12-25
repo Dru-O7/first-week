@@ -27,6 +27,13 @@ export function shiftLine(line: string, by: number): string {
     .join(', ');
 }
 
+/** The first number, raised. A camp does this to one file. */
+export function raiseLine(line: string, by: number): string {
+  return readEffects(line)
+    .map(({ name, amount }, i) => `${name} ${i === 0 ? amount + by : amount}`)
+    .join(', ');
+}
+
 /** The top folder, or the file's own name when it sits in the root. */
 export function folderOf(path: Path): string {
   return path.split('/')[0] ?? path;

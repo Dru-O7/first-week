@@ -30,6 +30,10 @@ function deepFreeze(value: unknown): void {
 function play(steps: Script, check: (before: Repo, after: Repo, words: readonly string[]) => void): void {
   let repo = fresh();
   steps.forEach((step, i) => {
+    if (step.kind === 'ignore') {
+      repo = { ...repo, ignore: ['*.bug'] };
+      return;
+    }
     if (step.kind !== 'git') {
       repo = editFiles(repo, [[step.path, step.kind === 'edit' ? file(`e${i}`) : null]]);
       return;

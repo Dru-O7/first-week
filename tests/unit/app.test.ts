@@ -3,9 +3,12 @@ import { beforeEach, describe, expect, test } from 'vitest';
 import { decodeProfile, decodeRun, encodeRun } from '../../src/app/codec';
 import { App } from '../../src/app/index';
 import type { AppView, Ports } from '../../src/app/index';
+import { hintFor } from '../../src/app/duck';
 import { completions } from '../../src/app/lookups';
+import { runView } from '../../src/app/view';
 import { CONTENT, explainDeath } from '../../src/content/index';
-import { dispatch, startRun } from '../../src/game/index';
+import { NEW_PLAYER, dispatch, startRun } from '../../src/game/index';
+import type { RunStart, RunState } from '../../src/game/index';
 import { Player } from '../fights/helpers';
 
 const RUN = 'detached-head/run';
@@ -56,6 +59,8 @@ describe('the first minute', () => {
     expect(app.view.finale?.kind).toBe('fight');
     expect(app.view.ghost).toBe('git switch gremlin-nest');
     app.submit('');
+    expect(app.view.run?.puzzle?.name).toBe('One folder at a time');
+    for (let i = 0; i < 2; i += 1) app.submit('');
     expect(app.view.run?.phase).toBe('fight');
   });
   test('the ghost text goes away once a command is familiar, and comes back when the player waits', async () => {
@@ -121,7 +126,7 @@ describe('losing', () => {
   const lose = async (...lines: string[]): Promise<AppView> => {
     const app = await open();
     app.newRun();
-    for (const line of ['git add . && git commit -m a', 'git switch gremlin-nest', ...lines]) app.submit(line);
+    for (const line of ['git add . && git commit -m a', 'git switch gremlin-nest', 'git add fire/', 'git clean -f', ...lines]) app.submit(line);
     for (let i = 0; i < 40 && !app.view.run?.ending; i += 1) app.endTurn();
     return app.view;
   };
@@ -190,7 +195,7 @@ describe('saves', () => {
     }
   });
   test('an edited save never crashes the game', async () => {
-    const good = encodeRun({ state: startRun(CONTENT, 'X', 'guided').state, commands: [] });
+    const good = encodeRun({ state: startRun(CONTENT, 'X', 'guided', NEW_PLAYER).state, commands: [] });
     expect(decodeRun(good)).not.toBeNull();
     expect(decodeRun(good.replace('"slime"', '"dragon"'))).toBeNull();
     await fc.assert(
@@ -222,10 +227,88 @@ describe('saves', () => {
     app.undo();
     app.endTurn();
     await app.copyReport();
-    const report = JSON.parse(copied[0] ?? '{}') as { seed: string; mode: 'guided'; commands: string[] };
-    let { state } = startRun(CONTENT, report.seed, report.mode);
+    const report = JSON.parse(copied[0] ?? '{}') as { seed: string; mode: 'guided'; start: RunStart; commands: string[] };
+    let { state } = startRun(CONTENT, report.seed, report.mode, report.start);
     for (const text of report.commands) state = dispatch(CONTENT, state, text === 'undo' ? { type: 'undo' } : { type: 'line', text }).state;
     expect(state).toEqual(decodeRun(store.get(RUN) ?? '')?.state);
+  });
+});
+
+describe('what outlives a run', () => {
+  const PROFILE = 'detached-head/profile';
+  const profile = (extra: object): string => JSON.stringify({ version: 1, mode: 'guided', textView: false, usage: [], ...extra });
+  const phases = (): readonly RunState[] => {
+    const seen = new Map<string, RunState>();
+    for (let i = 0; i < 12; i += 1) {
+      const player = new Player(`PHASE-${i}`, 'guided');
+      for (let n = 0; n < 400 && hintFor(player.state); n += 1) {
+        seen.set(player.state.phase.kind, player.state);
+        player.type(hintFor(player.state)?.command ?? 'end');
+      }
+      seen.set(player.state.phase.kind, player.state);
+    }
+    return [...seen.values()];
+  };
+  test('every kind of room survives a save', () => {
+    const states = phases();
+    expect(states.map((state) => state.phase.kind).sort()).toEqual(['camp', 'cleared', 'fight', 'fork', 'puzzle', 'reward']);
+    for (const state of states) expect(decodeRun(encodeRun({ state, commands: [] }))?.state).toEqual(state);
+  });
+  test('a profile from before stars still loads, and a broken one is set aside', async () => {
+    store.set(PROFILE, profile({ mode: 'hard' }));
+    expect((await open()).view).toMatchObject({ mode: 'hard', stars: 0 });
+    store.set(PROFILE, '{"version":1');
+    const app = await open();
+    expect(app.view.notice).toContain('set aside');
+    expect(store.get('detached-head/profile-backup')).toBe('{"version":1');
+  });
+  test('the Slime is met once, and lessons are learned once', async () => {
+    const app = await open();
+    app.newRun();
+    for (const line of ['git add .', 'git commit -m a', 'git switch gremlin-nest', 'git add fire/']) app.submit(line);
+    app.newRun();
+    expect(app.view.run).toMatchObject({ phase: 'fork', room: 1 });
+    app.submit('git switch gremlin-nest');
+    expect(app.view.run?.puzzle?.name).toBe('Sweep up');
+  });
+  test('pushed stars are banked, and new finds are named', async () => {
+    store.set(PROFILE, profile({ stars: 3, metSlime: true }));
+    store.set(RUN, encodeRun({ state: Player.before({ kind: 'camp', branch: 'quiet-camp' }, { files: [{ path: 'rooms/a', line: 'star 2' }] }).state, commands: [] }));
+    const app = await open();
+    app.resume();
+    app.submit('git switch quiet-camp');
+    expect(app.view.run?.stars).toEqual({ total: 2, unpushed: 2 });
+    app.submit('git push');
+    expect(app.view.stars).toBe(5);
+    expect(app.view.log.at(-1)?.output).toEqual(['New finds for later runs: fire/forge, Signed commits.']);
+    app.submit('git push');
+    expect(app.view.stars).toBe(5);
+  });
+  test('two losses to one enemy bring its lessons back, without a fight', async () => {
+    store.set(PROFILE, profile({ metSlime: true, learned: ['folder', 'clean'], losses: [['gremlin', 1]] }));
+    const app = await open();
+    expect(app.view.practice).toBeNull();
+    app.newRun();
+    app.submit('git switch gremlin-nest');
+    for (let i = 0; i < 40 && !app.view.run?.ending; i += 1) app.endTurn();
+    app.leave();
+    expect(app.view.practice).toEqual({ enemy: 'gremlin', name: 'Typo Gremlin' });
+    app.practise();
+    app.submit('git add fire/');
+    app.submit('git clean -f');
+    expect(app.view.run?.ending?.kind).toBe('practised');
+    app.leave();
+    expect(app.view.practice).toBeNull();
+  });
+  test('falling says how many stars were lost, and what a hard reset does', () => {
+    const cause = { enemy: 'monolith', by: 'strike', lost: ['fire/ember'], lostTo: 'git reset --hard', away: null } as const;
+    expect(explainDeath(cause, 'Monolith', 18)).toEqual([
+      "The Monolith ran `git reset --hard` and wiped 1 file you hadn't committed. Then it struck for 18.",
+      'Only commits survive a hard reset, so commit before it comes.',
+    ]);
+    const player = Player.in({ kind: 'boss', branch: 'monolith-hall', enemy: 'monolith' }, { files: [{ path: 'rooms/a', line: 'star 2' }] });
+    while (player.state.phase.kind === 'fight') player.type('end');
+    expect(runView(player.state).ending).toMatchObject({ kind: 'lost', lostStars: 2 });
   });
 });
 

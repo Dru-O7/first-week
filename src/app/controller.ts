@@ -1,13 +1,13 @@
 import { CONTENT, MODE_TEXT, suggestMessage } from '../content/index';
 import { MAX_LINE, dispatch, preview, quoteWords, startRun, tokenize } from '../game/index';
-import type { Action, GameEvent, Mode, RunState } from '../game/index';
+import type { Action, EnemyId, GameEvent, Mode, RunStart, RunState } from '../game/index';
 import { NEW_PROFILE, SAVE_VERSION, decodeProfile, decodeRun, encodeRun } from './codec';
 import type { Profile, SavedRun } from './codec';
 import { hintFor } from './duck';
 import type { Hint } from './duck';
 import { describeEvents } from './log';
 import type { LogEntry, NewEntry } from './log';
-import { completions } from './lookups';
+import { completions, repoOf } from './lookups';
 import type { Completion } from './lookups';
 import type { Ports } from './ports';
 import { fightScene, runView } from './view';
@@ -16,8 +16,10 @@ import type { RunView, Scene } from './view';
 const RUN_KEY = 'detached-head/run';
 const BACKUP_KEY = 'detached-head/run-backup';
 const PROFILE_KEY = 'detached-head/profile';
+const PROFILE_BACKUP_KEY = 'detached-head/profile-backup';
 const SEED = /^[A-Z0-9-]{1,16}$/;
 const MAX_LOG = 200;
+const LOSSES_BEFORE_PRACTICE = 2;
 
 export interface DuckView {
   readonly text: string;
@@ -32,6 +34,8 @@ export interface AppView {
   readonly notice: string | null;
   readonly run: RunView | null;
   readonly saved: { readonly room: number; readonly hp: number } | null; // a run to go back to
+  readonly stars: number; // banked over every run
+  readonly practice: { readonly enemy: EnemyId; readonly name: string } | null; // an enemy that keeps winning
   readonly log: readonly LogEntry[];
   readonly duck: DuckView;
   readonly ghost: string | null;
@@ -94,10 +98,22 @@ export class App {
       this.#publish();
       return;
     }
-    this.#profile = decodeProfile(this.ports.storage.read(PROFILE_KEY) ?? '') ?? NEW_PROFILE;
+    this.#loadProfile();
     this.#loadRun();
     this.#screen = 'title';
     this.#publish();
+  }
+
+  #loadProfile(): void {
+    const text = this.ports.storage.read(PROFILE_KEY);
+    if (text === null) return;
+    const profile = decodeProfile(text);
+    if (profile) {
+      this.#profile = profile;
+      return;
+    }
+    this.ports.storage.write(PROFILE_BACKUP_KEY, text);
+    this.#notice = "Your profile couldn't be read, so it was set aside. The game starts fresh.";
   }
 
   #loadRun(): void {
@@ -138,14 +154,27 @@ export class App {
   }
 
   newRun(): void {
+    const { metSlime, learned, stars } = this.#profile;
+    this.#begin({ firstRun: !metSlime, learned, stars, practice: null });
+  }
+
+  /** The lessons for an enemy that keeps winning, without the fight. */
+  practise(): void {
+    const { practice } = this.#view;
+    const { learned, stars } = this.#profile;
+    if (practice) this.#begin({ firstRun: false, learned, stars, practice: practice.enemy });
+  }
+
+  #begin(start: RunStart): void {
     const requested = this.ports.seeds.requested();
     const seed = requested !== null && SEED.test(requested) ? requested : this.ports.seeds.random();
-    const { state, events } = startRun(CONTENT, seed, this.#profile.mode);
+    const { state, events } = startRun(CONTENT, seed, this.#profile.mode, start);
     this.#commands = [];
     this.#log = [];
     this.#notice = null;
     this.#screen = 'run';
     this.#add([{ prompt: '$', line: 'git init', output: ['Initialized empty Git repository in /dungeon/.git/'], tone: 'ok', help: null }]);
+    if (start.practice !== null) this.#add(describeEvents(state, events));
     this.#apply(state, events);
   }
 
@@ -225,18 +254,18 @@ export class App {
   /** Everything needed to replay the run. Contains no personal data. */
   copyReport(): Promise<boolean> {
     if (!this.#run) return Promise.resolve(false);
-    const { seed, mode } = this.#run;
-    return this.ports.clipboard.copy(JSON.stringify({ game: 'Detached HEAD', version: SAVE_VERSION, seed, mode, commands: this.#commands }));
+    const { seed, mode, start } = this.#run;
+    return this.ports.clipboard.copy(JSON.stringify({ game: 'Detached HEAD', version: SAVE_VERSION, seed, mode, start, commands: this.#commands }));
   }
 
   // ---- Inside ----
 
   #isOver(): boolean {
-    return this.#screen === 'run' && (this.#run?.phase.kind === 'dead' || this.#run?.phase.kind === 'cleared');
+    return this.#screen === 'run' && !this.#canResume();
   }
 
   #canResume(): boolean {
-    return this.#run !== null && (this.#run.phase.kind === 'fight' || this.#run.phase.kind === 'fork');
+    return this.#run !== null && !['dead', 'cleared', 'practised'].includes(this.#run.phase.kind);
   }
 
   /** True for a plain `git commit` that would work if it had a message. */
@@ -244,7 +273,7 @@ export class App {
     const tokens = tokenize(line);
     const words = tokens.ok && tokens.commands.length === 1 ? (tokens.commands[0] ?? []) : [];
     const rest = words[0] === 'git' ? words.slice(1) : words;
-    if (rest[0] !== 'commit' || !this.#run || this.#run.phase.kind !== 'fight' || this.#run.phase.fight.repo.inProgress) return false;
+    if (rest[0] !== 'commit' || !this.#run || repoOf(this.#run).inProgress) return false;
     const plain = rest.slice(1).every((word) => word === '-a' || word === '--all' || !word.startsWith('-'));
     return plain && preview(CONTENT, this.#run, `${line} -m "x"`).ok;
   }
@@ -264,6 +293,7 @@ export class App {
     const { state, events } = dispatch(CONTENT, this.#run, action);
     if (line !== null) this.#countUse(events);
     this.#add(describeEvents(state, events));
+    this.#learnFrom(events);
     this.#apply(state, events);
   }
 
@@ -275,6 +305,36 @@ export class App {
     }
     this.#profile = { ...this.#profile, usage: [...usage] };
     this.#saveProfile();
+  }
+
+  /** What outlives the run: banked stars, finished lessons, and who keeps winning. */
+  #learnFrom(events: readonly GameEvent[]): void {
+    let profile = this.#profile;
+    const losses = new Map(profile.losses);
+    for (const event of events) {
+      if (event.type === 'banked' && event.stars > 0) {
+        const stars = profile.stars + event.stars;
+        const names = unlocked(profile.stars, stars);
+        if (names.length > 0) this.#add([{ prompt: '', line: '', output: [`New finds for later runs: ${names.join(', ')}.`], tone: 'game', help: null }]);
+        profile = { ...profile, stars };
+      }
+      if (event.type === 'solved' && event.learned) profile = { ...profile, learned: [...new Set([...profile.learned, event.id])] };
+      if (event.type === 'won') {
+        losses.delete(event.enemy);
+        profile = { ...profile, metSlime: true };
+      }
+      if (event.type === 'died') losses.set(event.cause.enemy, (losses.get(event.cause.enemy) ?? 0) + 1);
+      if (event.type === 'practised') losses.delete(this.#run?.start.practice ?? '');
+    }
+    this.#profile = { ...profile, losses: [...losses] };
+    this.#saveProfile();
+  }
+
+  #practice(): AppView['practice'] {
+    if (this.#canResume()) return null;
+    const worst = [...this.#profile.losses].sort((a, b) => b[1] - a[1]).find(([id]) => (CONTENT.enemies[id]?.needs.length ?? 0) > 0);
+    if (!worst || worst[1] < LOSSES_BEFORE_PRACTICE) return null;
+    return { enemy: worst[0], name: CONTENT.enemies[worst[0]]?.name ?? worst[0] };
   }
 
   #apply(state: RunState, events: readonly GameEvent[]): void {
@@ -336,7 +396,9 @@ export class App {
       textView: this.#profile.textView,
       notice: this.#notice,
       run: shown,
-      saved: run && this.#canResume() ? { room: run.beaten.length + 1, hp: run.hp } : null,
+      saved: run && this.#canResume() ? { room: run.cleared + 1, hp: run.hp } : null,
+      stars: this.#profile.stars,
+      practice: this.#practice(),
       log: this.#log,
       duck: this.#duck(),
       ghost: this.#ghost(),
@@ -351,6 +413,12 @@ export class App {
     this.#view = this.#build();
     for (const listener of this.#listeners) listener(this.#view);
   }
+}
+
+/** Files and relics that this many banked stars open up for the first time. */
+function unlocked(before: number, after: number): readonly string[] {
+  const all = [...CONTENT.drafts.map(({ path, stars }) => ({ name: path, stars })), ...Object.values(CONTENT.relics)];
+  return all.filter(({ stars }) => stars > before && stars <= after).map(({ name }) => name);
 }
 
 const STORAGE_BLOCKED = "This browser isn't letting the game save, so progress won't be kept.";

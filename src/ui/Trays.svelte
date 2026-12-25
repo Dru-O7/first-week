@@ -50,7 +50,7 @@
       <span>changed files</span>
     </header>
     {@render tray(run.loose)}
-    {#if run.loose.length === 0}<p class="empty">{run.staged.length > 0 ? 'Everything is staged.' : 'No changes. End the turn for more.'}</p>{/if}
+    {#if run.loose.length === 0}<p class="empty">{run.staged.length > 0 ? 'Everything is staged.' : run.phase === 'fight' ? 'No changes. End the turn for more.' : 'No changes.'}</p>{/if}
   </section>
   <section aria-labelledby="staged-title">
     <header>

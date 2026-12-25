@@ -12,6 +12,7 @@ import type { CommitId, ExecResult, FileVersion, Repo } from '../../src/engine/i
 export type Step =
   | { readonly kind: 'edit'; readonly path: string }
   | { readonly kind: 'delete'; readonly path: string }
+  | { readonly kind: 'ignore' } // anywhere in a script: *.bug is ignored from the start
   | { readonly kind: 'git'; readonly words: readonly string[] };
 export type Script = readonly Step[];
 
@@ -215,7 +216,10 @@ class RealGit {
   }
 }
 
-const show = (step: Step): string => (step.kind === 'git' ? `git ${step.words.join(' ')}` : `${step.kind} ${step.path}`);
+const show = (step: Step): string => {
+  if (step.kind === 'git') return `git ${step.words.join(' ')}`;
+  return step.kind === 'ignore' ? 'ignore *.bug' : `${step.kind} ${step.path}`;
+};
 export const showScript = (script: Script): string => script.map(show).join('\n');
 
 export interface Coverage {
@@ -229,9 +233,10 @@ function count(into: Map<string, number>, key: string): void {
 
 /** Plays a script in both. Returns what differed, or null when everything matched. */
 export async function compare(script: Script, coverage?: Coverage): Promise<string | null> {
+  const ignore = script.some((step) => step.kind === 'ignore') ? ['*.bug'] : [];
   const dir = await mkdtemp(join(tmpdir(), 'parity-'));
   try {
-    return await play(script, new RealGit(dir), coverage);
+    return await play(script, new RealGit(dir), ignore, coverage);
   } finally {
     await rm(dir, { recursive: true, force: true, maxRetries: 3 });
   }
@@ -243,13 +248,15 @@ class Pair {
   #version = START.length;
   private constructor(readonly engine: Engine, readonly real: RealGit, readonly coverage: Coverage | undefined) {}
 
-  static async start(real: RealGit, coverage?: Coverage): Promise<Pair> {
+  static async start(real: RealGit, ignore: readonly string[], coverage?: Coverage): Promise<Pair> {
     const files = new Map(START.map((path, i) => [path, { id: `v${i}`, line: 'burn 1' }] as const));
     await real.run(['init', '-q']);
+    // The same rules as .gitignore, without adding a file to the working tree.
+    await real.write('.git/info/exclude', `${ignore.join('\n')}\n`);
     for (const [path, file] of files) await real.write(path, textOf(file));
     await real.run(['add', '.']);
     await real.run(['commit', '-q', '-m', 'start']);
-    const pair = new Pair(new Engine(createRepo(files, 'start')), real, coverage);
+    const pair = new Pair(new Engine(createRepo(files, 'start', false, ignore)), real, coverage);
     await pair.rememberHead();
     return pair;
   }
@@ -304,9 +311,10 @@ class Pair {
   }
 }
 
-async function play(script: Script, real: RealGit, coverage?: Coverage): Promise<string | null> {
-  const pair = await Pair.start(real, coverage);
+async function play(script: Script, real: RealGit, ignore: readonly string[], coverage?: Coverage): Promise<string | null> {
+  const pair = await Pair.start(real, ignore, coverage);
   for (const [at, step] of script.entries()) {
+    if (step.kind === 'ignore') continue;
     if (step.kind !== 'git') {
       await pair.touch(step.path, step.kind === 'edit');
       continue;

@@ -51,6 +51,7 @@ const EXPLAIN: { readonly [K in GitProblem['kind']]: Explain<K> } = {
   'unused-command': () => help("You won't need it to win here."),
   'unsupported-option': () => help('Try the command without that option.'),
   usage: ({ command }) => help(command === 'add' ? 'Say what to add. A dot means everything.' : 'Something is missing from that command.', command === 'add' ? 'git add .' : null),
+  'ignored-path': ({ path }) => help(`${code(path)} is on the ignore list, so Git leaves it alone.`),
   pathspec: ({ spec, command }, c) => unknownPath(spec, command, c),
   'bad-revision': ({ name }, c) => unknownRevision(name, c),
   'needs-detach': ({ name }) => help(`${code(name)} is a commit, not a branch. \`--detach\` lets you visit it without a branch.`, `git switch --detach ${name}`),

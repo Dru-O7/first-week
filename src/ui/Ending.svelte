@@ -3,16 +3,18 @@
   import Rich from './Rich.svelte';
   import Sprite from './Sprite.svelte';
   import { isSprite } from './sprites';
+  const TITLES: Readonly<Record<Ending['kind'], string>> = { won: 'Act 1 cleared', lost: 'You fell', practised: "You're ready" };
   let { ending, onagain }: { ending: Ending; onagain: () => void } = $props();
 </script>
 
 <section>
   <div class="head">
     {#if ending.enemy && isSprite(ending.enemy)}<span class={ending.enemy}><Sprite name={ending.enemy} size={3} /></span>{/if}
-    <h1>{ending.won ? 'You cleared the path' : 'You fell'}</h1>
+    <h1>{TITLES[ending.kind]}</h1>
   </div>
   <div class="why">
     {#each ending.why as line (line)}<p><Rich text={line} /></p>{/each}
+    {#if ending.lostStars > 0}<p class="stars"><Sprite name="star" />{ending.lostStars === 1 ? '1 star was never pushed, so it is' : `${ending.lostStars} stars were never pushed, so they are`} lost.</p>{/if}
   </div>
   <button type="button" onclick={onagain}>Start another run</button>
   {#if ending.commits.length > 0}
@@ -22,7 +24,7 @@
         <li><span class="id">{commit.id}</span> {commit.message} <span class="who">({commit.enemy})</span></li>
       {/each}
     </ol>
-  {:else}
+  {:else if ending.kind === 'lost'}
     <p>You made no commits this time. Changed files only count once they're committed.</p>
   {/if}
 </section>
@@ -49,6 +51,12 @@
     display: grid;
     gap: 4px;
     font-size: 16px;
+  }
+  .stars {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--coin);
   }
   button {
     min-height: 48px;

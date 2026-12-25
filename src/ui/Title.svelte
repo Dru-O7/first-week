@@ -22,6 +22,10 @@
     {:else}
       <p>Press Enter or tap Run to start.</p>
     {/if}
+    {#if view.practice}
+      <button type="button" class="new" onclick={() => app.practise()}>Practise for the {view.practice.name} in a safe room</button>
+    {/if}
+    {#if view.stars > 0}<p class="stars"><span class="star"><Sprite name="star" /></span>{view.stars} {view.stars === 1 ? 'star' : 'stars'} banked. More files and relics can turn up.</p>{/if}
     {#if view.notice}<p class="notice" role="status">{view.notice.replaceAll('`', '')}</p>{/if}
   </div>
 
@@ -80,6 +84,14 @@
     color: var(--dust);
   }
   .start .notice {
+    color: var(--coin);
+  }
+  .stars {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .star {
     color: var(--coin);
   }
   .new {

@@ -1,5 +1,6 @@
 import * as v from 'valibot';
 import { CONTENT } from '../content/index';
+import { relicDef, relicsOf, situationOf } from '../game/index';
 import type { Commit, FileVersion, Repo, RunCore, RunState, Tree } from '../game/index';
 
 // Repositories are maps that share files, so they're stored as lists, with each file version written once.
@@ -25,6 +26,7 @@ const RepoJson = v.object({
   workingTree: pairs,
   stash: list(v.object({ base: text, index: pairs, workingTree: pairs })),
   reflog: list(v.object({ commit: text, action: text })),
+  ignore: list(text),
   inProgress: v.nullable(
     v.object({
       kind: v.picklist(['merge', 'cherry-pick', 'revert', 'rebase']),
@@ -56,6 +58,7 @@ function encodeRepo(repo: Repo): RepoJson {
     workingTree: tree(repo.workingTree),
     stash: repo.stash.map((s) => ({ base: s.base, index: tree(s.index), workingTree: tree(s.workingTree) })),
     reflog: repo.reflog.map((entry) => ({ ...entry })),
+    ignore: [...repo.ignore],
     inProgress: inProgress && {
       ...inProgress,
       conflicts: [...inProgress.conflicts].map(([path, { ours, theirs }]) => ({
@@ -75,12 +78,12 @@ function decodeRepo(json: RepoJson): Repo {
   };
   const tree = (files: readonly (readonly [string, string])[]): Tree => new Map(files.map(([path, id]) => [path, file(id)]));
   const commits = new Map<string, Commit>();
-  const known = (id: string): string => {
+  const stored = (id: string): string => {
     if (!commits.has(id)) throw new Error('A saved commit is missing');
     return id;
   };
-  for (const c of json.commits) commits.set(c.id, { ...c, parents: c.parents.map(known), tree: tree(c.tree) });
-  const refs = (entries: readonly (readonly [string, string])[]): Map<string, string> => new Map(entries.map(([name, id]) => [name, known(id)]));
+  for (const c of json.commits) commits.set(c.id, { ...c, parents: c.parents.map(stored), tree: tree(c.tree) });
+  const refs = (entries: readonly (readonly [string, string])[]): Map<string, string> => new Map(entries.map(([name, id]) => [name, stored(id)]));
   const branches = refs(json.branches);
   if (json.head.kind === 'branch' ? !branches.has(json.head.name) : !commits.has(json.head.commit)) throw new Error('HEAD points nowhere');
   return {
@@ -92,11 +95,12 @@ function decodeRepo(json: RepoJson): Repo {
     head: json.head,
     index: tree(json.index),
     workingTree: tree(json.workingTree),
-    stash: json.stash.map((s) => ({ base: known(s.base), index: tree(s.index), workingTree: tree(s.workingTree) })),
-    reflog: json.reflog.map((entry) => ({ commit: known(entry.commit), action: entry.action })),
+    stash: json.stash.map((s) => ({ base: stored(s.base), index: tree(s.index), workingTree: tree(s.workingTree) })),
+    reflog: json.reflog.map((entry) => ({ commit: stored(entry.commit), action: entry.action })),
+    ignore: json.ignore,
     inProgress: json.inProgress && {
       ...json.inProgress,
-      other: known(json.inProgress.other),
+      other: stored(json.inProgress.other),
       conflicts: new Map(json.inProgress.conflicts.map(({ path, ours, theirs }) => [
         path, { ours: ours === null ? null : file(ours), theirs: theirs === null ? null : file(theirs) },
       ])),
@@ -104,13 +108,27 @@ function decodeRepo(json: RepoJson): Repo {
   };
 }
 
-const enemyId = v.pipe(text, v.check((id) => Object.hasOwn(CONTENT.enemies, id), 'Unknown enemy'));
+const known = (table: object, what: string) => v.pipe(text, v.check((id) => Object.hasOwn(table, id), `Unknown ${what}`));
+const enemyId = known(CONTENT.enemies, 'enemy');
+const puzzleId = known(CONTENT.puzzles, 'puzzle');
 const repo = v.pipe(RepoJson, v.transform(decodeRepo));
 const deck = list(v.object({ path: text, line: text }));
 const cause = v.object({ enemy: enemyId, by: v.picklist(['strike', 'bugs']), lost: list(text), lostTo: v.nullable(text), away: v.nullable(text) });
+const move = v.variant('kind', [
+  v.object({ kind: v.literal('strike'), amount: count }),
+  v.object({ kind: v.literal('git'), command: text }),
+  v.object({ kind: v.literal('drop'), name: text, line: text }),
+  v.object({ kind: v.literal('disguise'), line: text }),
+]);
+const enemy = v.object({
+  def: enemyId, branch: text, start: list(text), elite: v.boolean(), maxHp: count, armour: count, moves: v.pipe(list(move), v.minLength(1)),
+  beaten: v.boolean(), step: count, chill: count, chillSeen: list(text),
+});
+const rules = v.object({ focus: count, files: count, space: count, ci: count, hook: v.boolean(), signed: v.boolean(), foresight: v.boolean() });
 const fight = v.object({
+  rules,
   repo,
-  enemies: list(v.object({ def: enemyId, branch: text, start: list(text), beaten: v.boolean(), step: count, chill: count, chillSeen: list(text) })),
+  enemies: list(enemy),
   deck,
   turn: count,
   focus: count,
@@ -120,29 +138,48 @@ const fight = v.object({
   disguise: v.nullable(text),
   nextVersion: count,
 });
+const room = v.variant('kind', [
+  v.object({ kind: v.picklist(['fight', 'boss']), branch: text, enemy: enemyId }),
+  v.object({ kind: v.literal('elite'), branch: text, enemy: enemyId, extra: move }),
+  v.object({ kind: v.literal('incident'), branch: text, puzzle: puzzleId }),
+  v.object({ kind: v.picklist(['camp', 'chest']), branch: text }),
+]);
+const mode = v.picklist(['guided', 'standard', 'hard']);
+const streams = v.object({ map: int, draws: int, rewards: int, enemies: int });
+const start = v.object({ firstRun: v.boolean(), learned: list(puzzleId), stars: count, practice: v.nullable(enemyId) });
 const core = v.object({
   seed: text,
-  mode: v.picklist(['guided', 'standard', 'hard']),
+  mode,
+  start,
   hp: count,
-  streams: v.object({ map: int, draws: int, rewards: int, enemies: int }),
-  deck,
+  focus: count,
+  streams,
   map: repo,
-  room: text,
-  remaining: list(enemyId),
+  plan: list(list(room)),
+  cleared: count,
+  room,
+  fresh: list(text),
+  learned: list(puzzleId),
   beaten: list(enemyId),
   phase: v.variant('kind', [
     v.object({ kind: v.literal('fight'), fight }),
-    v.object({ kind: v.literal('fork'), options: list(v.object({ branch: text, enemy: enemyId })) }),
+    v.object({ kind: v.literal('fork'), options: list(room) }),
+    v.object({ kind: v.literal('reward'), paths: list(text) }),
+    v.object({ kind: v.literal('camp'), pushed: v.boolean() }),
+    v.object({ kind: v.literal('puzzle'), puzzle: v.object({ id: puzzleId, roll: int, repo, hidden: list(text), start: list(text) }) }),
     v.object({ kind: v.literal('dead'), cause, fight }),
     v.object({ kind: v.literal('cleared') }),
+    v.object({ kind: v.literal('practised') }),
   ]),
+  entry: v.nullable(v.object({ hp: count, streams, fresh: list(text) })),
+  charmUsed: v.boolean(),
   commits: list(v.object({ id: text, message: text, enemy: enemyId })),
-  lost: v.object({ lost: list(text), lostTo: v.nullable(text) }),
+  lost: v.object({ lost: list(text), lostTo: v.nullable(text), turn: count }),
   gudUsed: v.boolean(),
 });
 const Run = v.object({ ...core.entries, undo: v.object({ base: core, lines: list(text), used: count }) });
 
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2; // of a run. Profiles only ever gain optional fields, so theirs stays at 1
 const Save = v.object({ version: v.literal(SAVE_VERSION), seed: text, mode: text, state: Run, commands: list(text) });
 
 export interface SavedRun {
@@ -152,8 +189,10 @@ export interface SavedRun {
 
 function encodeCore(run: RunCore): unknown {
   const { phase } = run;
-  const packed = phase.kind === 'fight' || phase.kind === 'dead' ? { ...phase, fight: { ...phase.fight, repo: encodeRepo(phase.fight.repo) } } : phase;
-  return { ...run, map: encodeRepo(run.map), phase: packed };
+  const map = encodeRepo(run.map);
+  if (phase.kind === 'puzzle') return { ...run, map, phase: { ...phase, puzzle: { ...phase.puzzle, repo: encodeRepo(phase.puzzle.repo) } } };
+  if (phase.kind !== 'fight' && phase.kind !== 'dead') return { ...run, map };
+  return { ...run, map, phase: { ...phase, fight: { ...phase.fight, repo: encodeRepo(phase.fight.repo) } } };
 }
 
 export function encodeRun({ state, commands }: SavedRun): string {
@@ -166,21 +205,33 @@ export function encodeRun({ state, commands }: SavedRun): string {
 export function decodeRun(saved: string): SavedRun | null {
   try {
     const parsed = v.safeParse(Save, JSON.parse(saved));
-    return parsed.success ? { state: parsed.output.state, commands: parsed.output.commands } : null;
+    if (!parsed.success) return null;
+    const { state, commands } = parsed.output;
+    situationOf(CONTENT, state); // throws when the parts don't fit together, such as a relic that doesn't exist
+    for (const id of relicsOf(state.map)) relicDef(CONTENT, id);
+    return { state, commands };
   } catch {
     return null;
   }
 }
 
+const PROFILE_VERSION = 1;
 const Profile = v.object({
-  version: v.literal(SAVE_VERSION),
-  mode: v.picklist(['guided', 'standard', 'hard']),
+  version: v.literal(PROFILE_VERSION),
+  mode,
   textView: v.boolean(),
   usage: v.array(v.tuple([v.pipe(text, v.maxLength(40)), count])),
+  // Added with Act 1. Older profiles don't have them.
+  stars: v.optional(count, 0), // banked
+  learned: v.optional(list(puzzleId), []),
+  losses: v.optional(list(v.tuple([enemyId, count])), []), // in a row, per enemy
+  metSlime: v.optional(v.boolean(), false),
 });
 export type Profile = v.InferOutput<typeof Profile>;
 
-export const NEW_PROFILE: Profile = { version: SAVE_VERSION, mode: 'guided', textView: false, usage: [] };
+export const NEW_PROFILE: Profile = {
+  version: PROFILE_VERSION, mode: 'guided', textView: false, usage: [], stars: 0, learned: [], losses: [], metSlime: false,
+};
 
 export function decodeProfile(saved: string): Profile | null {
   try {

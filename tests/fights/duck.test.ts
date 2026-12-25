@@ -37,7 +37,7 @@ function follow(seed: string, mode: Mode): Result {
 const follows = (mode: Mode, runs: number): readonly Result[] => Array.from({ length: runs }, (_, i) => follow(`DUCK-${i}`, mode));
 
 describe('the Duck', () => {
-  test('gets a player who only follows it through all four rooms in Guided', () => {
+  test('gets a player who only follows it through Act 1 in Guided', () => {
     const results = follows('guided', 300);
     const cleared = results.filter((r) => r.end === 'cleared');
     const mean = (pick: (r: Result) => number): string => (cleared.reduce((sum, r) => sum + pick(r), 0) / cleared.length).toFixed(1);
@@ -58,7 +58,7 @@ describe('the Duck', () => {
     expect(say(mimic)).toMatch(/^git restore --staged /);
   });
   test('knows every enemy', () => {
-    expect(Object.keys(CONTENT.enemies)).toHaveLength(4);
+    for (const { rooms } of Object.values(CONTENT.enemies)) expect(rooms.length).toBeGreaterThan(0);
     expect(whatComes(new Player().s)).toContain('Sleepy Slime');
   });
 });

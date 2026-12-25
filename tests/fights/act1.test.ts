@@ -45,7 +45,7 @@ describe('Typo Gremlin', () => {
       if (p.s.files.some((f) => f.hurt > 0)) p.type('git clean -f');
       commitByFolder(p, ['guard', 'fire']);
     });
-    expect(player.state.phase.kind).toBe('fork');
+    expect(player.state.phase.kind).toBe('reward');
     expect(kinds(player.all)).not.toContain('bug-pain');
   });
   test('committing the bug and reverting it wins too', () => {
@@ -85,11 +85,11 @@ describe('Gust Imp', () => {
       commitByFolder(p, ['guard', 'fire']);
       if (p.s.enemies[0]?.next.kind === 'git') p.type('git add .');
     });
-    expect(player.state.phase.kind).toBe('fork');
+    expect(player.state.phase.kind).toBe('reward');
   });
   test('committing everything every turn wins too', () => {
     const player = playUntilOver(Player.facing('imp', 'QUICK', 'guided'), (p) => commitByFolder(p, ['fire', 'guard']));
-    expect(player.state.phase.kind).toBe('fork');
+    expect(player.state.phase.kind).toBe('reward');
   });
 });
 
@@ -205,6 +205,8 @@ describe('the map', () => {
     player.type('git branch -D gremlin-nest');
     expect(player.events).toEqual([expect.objectContaining({ why: 'path-fixed' })]);
     player.type('git checkout gremlin-nest');
+    expect(player.s.puzzle?.id).toBe('folder'); // a new player learns what beats the Gremlin first
+    player.type('git add fire/').type('git clean -f');
     expect(player.state.phase.kind).toBe('fight');
   });
   test('the same seed and commands always give the same run', () => {

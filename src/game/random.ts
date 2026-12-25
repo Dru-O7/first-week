@@ -14,6 +14,12 @@ function roll(state: number): readonly [number, number] {
   return [((t ^ (t >>> 14)) >>> 0) / 4294967296, next];
 }
 
+/** Picks one, for lists that are never empty. */
+export function pickOne<T>(state: number, items: readonly [T, ...T[]]): readonly [T, number] {
+  const [[picked = items[0]], next] = pickSome(state, items, 1);
+  return [picked, next];
+}
+
 /** Picks up to `count` different items. */
 export function pickSome<T>(state: number, items: readonly T[], count: number): readonly [readonly T[], number] {
   const left = [...items];

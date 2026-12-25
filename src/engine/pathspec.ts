@@ -22,7 +22,7 @@ export function parsePathspec(text: string): Pathspec | null {
 }
 
 /** `*` matches any run of characters, slashes included, as in Git's pathspecs. */
-function globMatches(pattern: string, text: string): boolean {
+export function globMatches(pattern: string, text: string): boolean {
   let p = 0;
   let t = 0;
   let star = -1;

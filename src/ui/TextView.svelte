@@ -10,13 +10,13 @@
   {#if scene.kind === 'fight'}
     <ul>
       {#each scene.enemies as enemy (enemy.id)}
-        <li>{enemy.name} stands on {enemy.branch}. HP {enemy.hp} of {enemy.maxHp}. Next: {enemy.move.label}. {enemy.move.effect}</li>
+        <li>{enemy.name} stands on {enemy.branch}. HP {enemy.hp} of {enemy.maxHp}. Next: {enemy.move.label}. {enemy.move.effect}{enemy.then ? ` Then: ${enemy.then.label}.` : ''}</li>
       {/each}
     </ul>
-  {:else}
+  {:else if scene.kind === 'path' && scene.doors.length > 0}
     <ul>
       {#each scene.doors as door (door.branch)}
-        <li><button type="button" onclick={() => ondoor(door.branch)}>{door.branch}</button> leads to the {door.name}.</li>
+        <li><button type="button" onclick={() => ondoor(door.branch)}>{door.branch}</button> leads to: {door.name}. {door.text}.</li>
       {/each}
     </ul>
   {/if}

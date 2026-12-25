@@ -42,6 +42,8 @@ function strikeText({ amount, absorbed, chilled }: EventOf<'strike'>, name: stri
   return amount === 0 ? `The ${name} strikes, and you lose nothing${softened}.` : `The ${name} strikes. You lose ${amount} HP${softened}.`;
 }
 
+const HOOK_HELP = 'Your pre-commit hook stopped this commit. It only does that once per fight, so take the bug out.';
+
 interface Teller {
   readonly run: RunState;
   readonly name: string; // the enemy's name
@@ -72,11 +74,27 @@ const TELL: { readonly [T in GameEvent['type']]: Tell<T> } = {
     const result = lost.length > 0 ? [`Undone: ${lost.join(', ')}`] : ['Nothing was lost.'];
     return [{ prompt, line, output: ok ? result : output, tone: 'enemy', help: null }];
   },
-  dropped: ({ path }, { name }) => [
-    game(path === null ? `The ${name} has no room to drop a bug.` : `The ${name} drops ${path} into your working tree.`),
-  ],
+  dropped: ({ path, ignored }, { name }) => {
+    if (path === null) return [game(`The ${name} has no room to drop a bug.`)];
+    return [game(`The ${name} drops ${path} into your working tree.${ignored ? ' Your .gitignore hides it.' : ''}`)];
+  },
   disguised: (_, { name }) => [game(`The ${name} hides a bug among your next cards.`)],
-  entered: ({ enemy }) => [game(`The ${CONTENT.enemies[enemy]?.name ?? 'enemy'} stands on main.`)],
+  entered: ({ enemy, elite }) => [game(`The ${elite ? 'elite ' : ''}${CONTENT.enemies[enemy]?.name ?? 'enemy'} stands on main.`)],
+  hooked: ({ line, paths }) => [
+    { prompt: '$', line, output: [`pre-commit hook: bug found in ${paths.join(', ')}`], tone: 'error', help: { say: HOOK_HELP, fix: null } },
+  ],
+  rewound: () => [game('The reflog charm crumbles. You are back at the start of this fight.')],
+  puzzle: ({ id }) => [game(CONTENT.puzzles[id]?.kind === 'incident' ? 'Something is broken in here. Nothing can hurt you.' : 'A safe room, with something to learn.')],
+  solved: ({ learned }) => [game(learned ? 'That\'s it. You won\'t need this lesson again.' : 'Fixed. Something was hidden here.')],
+  reward: ({ paths }) => [game(paths.length === 1 ? 'Something lies on the floor.' : 'Three new files lie on the floor. Take one.')],
+  took: ({ path, line }) => [game(path.startsWith('relics/') ? `You carry a new relic: ${line}.` : `${path} (${line}) joins your deck.`)],
+  skipped: () => [game('You leave it all on the floor.')],
+  camp: () => [game('You reach a camp. There is a connection to origin here.')],
+  banked: ({ stars }) => [game(stars === 0 ? 'Everything was already pushed.' : `${stars === 1 ? '1 star is' : `${stars} stars are`} safe on origin.`)],
+  rested: ({ amount }) => [game(`You rest and get ${amount} HP back.`)],
+  sharpened: ({ path, line }) => [game(`${path} now says ${line}.`)],
+  'dropped-file': ({ path }) => [game(`${path} is out of your deck.`)],
+  practised: silent,
   undone: ({ line }) => [game(`Undid: ${line}`)],
   landed: silent,
   unmasked: silent,

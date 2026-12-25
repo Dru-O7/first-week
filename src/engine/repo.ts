@@ -61,7 +61,7 @@ export function moveHead(repo: Repo, commit: CommitId, action: string): Repo {
 }
 
 /** Every repository starts with one commit on `main`. */
-export function createRepo(files: Tree, message: string, origin = false): Repo {
+export function createRepo(files: Tree, message: string, origin = false, ignore: readonly string[] = []): Repo {
   const empty: Repo = {
     commits: new Map(),
     branches: new Map(),
@@ -74,6 +74,7 @@ export function createRepo(files: Tree, message: string, origin = false): Repo {
     stash: [],
     reflog: [],
     inProgress: null,
+    ignore,
   };
   const [stored, id] = storeCommit(empty, { parents: [], tree: files, message, author: 'player' });
   const repo = moveHead(stored, id, `commit (initial): ${message}`);

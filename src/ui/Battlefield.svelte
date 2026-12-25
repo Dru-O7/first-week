@@ -13,7 +13,7 @@
   const stepX = $derived(narrow ? 56 : 28 * zoom);
   const laneY = $derived(16 * zoom + 56);
   const ground = $derived(16 * zoom + (narrow ? 36 : 44)); // where main runs, leaving room for the hero above it
-  const right = $derived(scene.kind === 'path' ? (narrow ? 250 : 300) : narrow ? 74 : 40 * zoom);
+  const right = $derived(scene.kind === 'path' && scene.doors.length > 0 ? (narrow ? 250 : 330) : scene.kind === 'fight' ? (narrow ? 74 : 40 * zoom) : 60);
 
   // Only the newest commits fit. The rest are off to the left, behind a dashed line.
   const columns = $derived(Math.max(2, Math.floor((width - 34 - right) / stepX) + 1));
@@ -27,12 +27,12 @@
   const head = $derived(scene.graph.nodes.find((node) => node.isHead));
   const lanes = $derived(Math.max(1, ...nodes.map((node) => node.lane + 1)));
   const doors = $derived(scene.kind === 'path' ? scene.doors : []);
-  const height = $derived(Math.max(ground + (lanes - 1) * laneY + 50, doors.length * 76 + 12));
+  const height = $derived(Math.max(ground + (lanes - 1) * laneY + 50, doors.length * 80 + 12));
 
   const tip = $derived(nodes.reduce<GraphNode | undefined>((best, node) => (node.refs.includes('main') ? node : best), undefined) ?? head);
-  const doorX = $derived((tip ? xOf(tip) : left) + (narrow ? 80 : 130));
-  const doorsTop = $derived(Math.max(4, ground - doors.length * 38 + 6));
-  const doorY = (i: number): number => doorsTop + i * 76;
+  const doorX = $derived((tip ? xOf(tip) : left) + (narrow ? 60 : 130));
+  const doorsTop = $derived(Math.max(4, ground - doors.length * 40 + 6));
+  const doorY = (i: number): number => doorsTop + i * 80;
 
   const reach = $derived(14 * zoom + 6); // from a branch's last commit to its enemy
   const spots = $derived(
@@ -80,6 +80,10 @@
     const mine = node.isHead ? (here === null ? ['HEAD'] : [`HEAD -> ${here}`]) : [];
     return [...mine, ...others].join(', ');
   };
+  /** Dead ends where a path left and nobody took it. They leave above the line, away from the labels. */
+  const stubs = $derived(
+    nodes.flatMap((node) => Array.from({ length: node.stubs }, (_, i) => ({ key: `${node.id}-${i}`, path: `M${xOf(node) + 8} ${yOf(node)}l${10 + i * 8} -${14 + i * 10}h14` }))),
+  );
   const summary = $derived(
     `Commit graph with ${scene.graph.nodes.length} commits. HEAD is ${scene.graph.branch === null ? 'detached' : `on ${scene.graph.branch}`}.`,
   );
@@ -96,8 +100,9 @@
     {#each links as link (link.key)}
       <path class={['link', { other: link.crosses }]} d={link.path} in:fade={{ duration: time(200) }} />
     {/each}
+    {#each stubs as stub (stub.key)}<path class="link stub" d={stub.path} />{/each}
     {#each doors as door, i (door.branch)}
-      <path class="link door-link" d="M{tip ? xOf(tip) : left} {tip ? yOf(tip) : ground}H{doorX - 40}L{doorX - 12} {doorY(i) + 32}H{doorX}" />
+      <path class="link door-link" d="M{tip ? xOf(tip) : left} {tip ? yOf(tip) : ground}H{doorX - (narrow ? 12 : 40)}L{doorX - (narrow ? 4 : 12)} {doorY(i) + 36}H{doorX}" />
     {/each}
     {#each spots as { enemy, x, y } (enemy.id)}
       <path class="link door-link" d="M{x - reach} {y + 16 * zoom - 8}H{x + 16 * zoom}" />
@@ -135,8 +140,8 @@
 
   {#each doors as door, i (door.branch)}
     <button type="button" class="door" style:left="{doorX}px" style:top="{doorY(i)}px" onclick={() => ondoor(door.branch)}>
-      <span class={door.enemy}><Sprite name={isSprite(door.enemy) ? door.enemy : 'mask'} size={2} /></span>
-      <span><b>{door.branch}</b><span class="who">{door.name}</span></span>
+      <span class={door.art}><Sprite name={isSprite(door.art) ? door.art : 'mask'} size={2} /></span>
+      <span><b>{door.branch}</b><span class="who">{door.name}</span><span class="who what">{door.text}</span></span>
     </button>
   {/each}
 
@@ -170,6 +175,7 @@
     stroke: var(--frost);
   }
   .older,
+  .stub,
   .door-link {
     stroke-dasharray: 4 4;
   }
@@ -257,8 +263,8 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    min-height: 64px;
-    padding: 6px 10px 6px 6px;
+    min-height: 72px;
+    padding: 4px 10px 4px 6px;
     border: 2px solid var(--line);
     background: var(--slab);
     text-align: left;
@@ -269,12 +275,19 @@
   }
   .door > span:last-child {
     display: grid;
+    line-height: 1.35;
   }
   .door b {
     font-weight: 400;
   }
   .who {
     color: var(--dust);
+  }
+  @media (max-width: 719px) {
+    .door {
+      gap: 6px;
+      padding: 4px 6px 4px 4px;
+    }
   }
   @keyframes drop {
     from {

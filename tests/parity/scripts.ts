@@ -37,7 +37,7 @@ const step: fc.Arbitrary<Step> = fc.oneof(
   { weight: 1, arbitrary: git('restore', flag('--source=HEAD~1', '--source=main', '-sone'), spec) },
   { weight: 2, arbitrary: git('rm', flag('-f', '--cached', '-r', '-rf'), path) },
   { weight: 1, arbitrary: git('rm', spec) },
-  { weight: 3, arbitrary: git('clean', flag('-f', '-fd', '-n', '-d')) },
+  { weight: 3, arbitrary: git('clean', flag('-f', '-fd', '-n', '-d', '-fx')) },
   { weight: 1, arbitrary: git('clean', '-f', spec) },
   { weight: 5, arbitrary: git('branch', branch) },
   { weight: 2, arbitrary: git('branch', branch, revision) },
@@ -114,4 +114,6 @@ const branching = fc
     ...chunks.flat(),
   ]);
 
-export const script: fc.Arbitrary<Script> = fc.oneof(wandering, branching);
+const ignoring = fc.tuple(fc.boolean(), fc.oneof(wandering, branching));
+
+export const script: fc.Arbitrary<Script> = ignoring.map(([ignore, steps]) => (ignore ? [{ kind: 'ignore' }, ...steps] : steps));

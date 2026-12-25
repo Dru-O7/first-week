@@ -6,7 +6,7 @@ import { isWildcard, matchAll } from '../pathspec';
 import { commitById, currentBranch, headId, headTree, logMove, moveHead } from '../repo';
 import { done, fail } from '../result';
 import { clashingBranch, isValidBranchName, previousPlace, resolveRevision } from '../revisions';
-import { allPaths, conflictsOf, statusOf, trackedPaths, withFiles } from '../trees';
+import { allPaths, conflictsOf, matchesIgnore, statusOf, trackedPaths, withFiles } from '../trees';
 import type { CommitId, ExecResult, Head, Repo } from '../types';
 import { checkoutFiles, restoreFromIndex, takeSide } from './files';
 import { badOption, badPathspec, badRevision, subject, unstage, wouldOverwrite } from './shared';
@@ -17,7 +17,7 @@ const OPERATION = { merge: 'merging', 'cherry-pick': 'cherry-picking', revert: '
 const placeName = (repo: Repo): string => currentBranch(repo) ?? headId(repo);
 
 function moveTo(repo: Repo, target: CommitId, head: Head, label: string, output: string): ExecResult {
-  const carried = carryOver(headTree(repo), commitById(repo, target).tree, repo.index, repo.workingTree);
+  const carried = carryOver(headTree(repo), commitById(repo, target).tree, repo.index, repo.workingTree, (path) => matchesIgnore(repo, path));
   if (!carried.ok) return wouldOverwrite(repo, 'checkout', carried);
   const action = `checkout: moving from ${placeName(repo)} to ${label}`;
   const reflog = head.kind === 'detached' ? logMove(repo, target, action) : [{ commit: target, action }, ...repo.reflog];

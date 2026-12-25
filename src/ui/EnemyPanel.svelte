@@ -6,7 +6,7 @@
 
 <section class="panel" aria-label={enemy.name}>
   <div class="top">
-    <h2>{enemy.name}</h2>
+    <h2>{enemy.elite ? 'Elite ' : ''}{enemy.name}</h2>
     <span class="hp">HP {enemy.hp}/{enemy.maxHp}{enemy.armour > 0 ? `, armour ${enemy.armour}` : ''}</span>
   </div>
   <div class="bar" aria-hidden="true">
@@ -16,6 +16,7 @@
     <p>Beaten.</p>
   {:else if !over}
     <p><span class="next">Next:</span> <b>{enemy.move.label}</b><span class="effect">{enemy.move.effect}</span></p>
+    {#if enemy.then}<p><span class="next">Then:</span> <b>{enemy.then.label}</b></p>{/if}
   {/if}
 </section>
 

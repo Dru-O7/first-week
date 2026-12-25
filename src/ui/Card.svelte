@@ -69,6 +69,9 @@
   .guard {
     color: var(--moss);
   }
+  .ice {
+    color: var(--frost);
+  }
   .bug {
     color: var(--bug);
     border-color: var(--bug);

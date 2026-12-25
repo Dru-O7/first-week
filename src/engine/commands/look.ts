@@ -4,7 +4,7 @@ import { isWildcard, matchAll } from '../pathspec';
 import { commitById, commitChanges, currentBranch, headId, headTree } from '../repo';
 import { done } from '../result';
 import { resolveRevision } from '../revisions';
-import { allPaths, compareTrees, conflictsOf, untrackedPaths, withFiles } from '../trees';
+import { allPaths, compareTrees, conflictsOf, ignoredPaths, untrackedPaths, withFiles } from '../trees';
 import type { Change } from '../trees';
 import type { Commit, CommitId, ExecResult, Path, Repo, Tree } from '../types';
 import { badOption, badRevision, subject } from './shared';
@@ -67,9 +67,9 @@ interface DiffSides {
   readonly to: Tree;
 }
 
-/** The working tree as `git diff` sees it: untracked files are left out. */
+/** The working tree as `git diff` sees it: untracked and ignored files are left out. */
 function visibleWorkingTree(repo: Repo): Tree {
-  return withFiles(repo.workingTree, untrackedPaths(repo).map((path) => [path, null] as const));
+  return withFiles(repo.workingTree, [...untrackedPaths(repo), ...ignoredPaths(repo)].map((path) => [path, null] as const));
 }
 
 function diffSides(repo: Repo, revisions: readonly CommitId[], staged: boolean): DiffSides {

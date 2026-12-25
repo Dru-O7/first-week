@@ -94,6 +94,28 @@ button {
 .imp {
   color: var(--frost);
 }
-.mimic {
+.mimic,
+.camp {
   color: var(--ember);
+}
+.monolith {
+  color: var(--dust);
+}
+.chest,
+.relic {
+  color: var(--coin);
+}
+.incident {
+  color: var(--bug);
+}
+
+/* What a file does also has a colour, next to its icon. */
+.fire {
+  color: var(--ember);
+}
+.guard {
+  color: var(--moss);
+}
+.ice {
+  color: var(--frost);
 }

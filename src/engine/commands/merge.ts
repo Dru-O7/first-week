@@ -5,7 +5,7 @@ import { parseOptions } from '../options';
 import { commitById, currentBranch, headId, headTree, logMove, moveHead, storeCommit } from '../repo';
 import { done, fail } from '../result';
 import { resolveRevision } from '../revisions';
-import { EMPTY_TREE, compareTrees, conflictsOf, sameTree, withFiles } from '../trees';
+import { EMPTY_TREE, compareTrees, conflictsOf, matchesIgnore, sameTree, withFiles } from '../trees';
 import type { CommitId, Conflict, ExecResult, InProgress, Path, Repo } from '../types';
 import { commit, describeCommit } from './commit';
 import { badOption, badRevision, plural, subject, wouldOverwrite } from './shared';
@@ -21,7 +21,7 @@ function abort(repo: Repo, kind: Paused): ExecResult {
   const settled = [...conflictsOf(repo).keys()].map((path) => [path, head.get(path)] as const);
   const index = withFiles(repo.index, settled);
   const workingTree = withFiles(repo.workingTree, settled);
-  const back = carryOver(index, head, index, workingTree);
+  const back = carryOver(index, head, index, workingTree, (path) => matchesIgnore(repo, path));
   if (!back.ok) {
     const paths = back.paths;
     return fail(repo, { kind: 'would-overwrite', by: kind, paths, untracked: back.untracked }, ...paths.map((path) => `error: Entry '${path}' not uptodate. Cannot merge.`), 'fatal: Could not reset index file to revision \'HEAD\'.');
@@ -53,7 +53,7 @@ function pause(repo: Repo, state: InProgress, base: ReadonlyMap<Path, unknown>, 
 
 /** Puts a merge result in the index and working tree. Conflicted paths stay out of the index. */
 function lay(repo: Repo, merged: TreeMerge, by: Paused): Repo | ExecResult {
-  const carried = carryOver(headTree(repo), merged.tree, repo.index, repo.workingTree);
+  const carried = carryOver(headTree(repo), merged.tree, repo.index, repo.workingTree, (path) => matchesIgnore(repo, path));
   if (!carried.ok) return wouldOverwrite(repo, by, carried);
   const unmerged = [...merged.conflicts.keys()].map((path) => [path, null] as const);
   return { ...repo, index: withFiles(carried.index, unmerged), workingTree: carried.workingTree };
@@ -61,7 +61,7 @@ function lay(repo: Repo, merged: TreeMerge, by: Paused): Repo | ExecResult {
 
 function fastForward(repo: Repo, name: string, target: CommitId): ExecResult {
   const { tree } = commitById(repo, target);
-  const carried = carryOver(headTree(repo), tree, repo.index, repo.workingTree);
+  const carried = carryOver(headTree(repo), tree, repo.index, repo.workingTree, (path) => matchesIgnore(repo, path));
   if (!carried.ok) return wouldOverwrite(repo, 'merge', carried);
   const from = headId(repo);
   const changed = compareTrees(headTree(repo), tree).length;

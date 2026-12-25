@@ -9,12 +9,19 @@ export const time = (ms: number): number => (reducedMotion() ? Math.min(ms, 80) 
 
 export interface CardLook {
   readonly sprite: SpriteName;
-  readonly tone: 'fire' | 'guard' | 'bug' | 'mask' | 'plain';
+  readonly tone: 'fire' | 'guard' | 'ice' | 'bug' | 'mask' | 'plain';
 }
 
 export function lookOf(file: FileFact): CardLook {
   if (file.hidden) return { sprite: 'mask', tone: 'mask' };
   if (file.hurt > 0) return { sprite: 'bug', tone: 'bug' };
   if (file.burn > 0) return { sprite: 'fire', tone: 'fire' };
-  return file.block > 0 ? { sprite: 'guard', tone: 'guard' } : { sprite: 'mask', tone: 'plain' };
+  if (file.block > 0) return { sprite: 'guard', tone: 'guard' };
+  return file.chill > 0 ? { sprite: 'snow', tone: 'ice' } : { sprite: 'mask', tone: 'plain' };
+}
+
+/** The same for a file that isn't in a fight, such as one on the floor. Its first effect decides. */
+export function lookOfLine(line: string): CardLook {
+  if (line.startsWith('burn')) return { sprite: 'fire', tone: 'fire' };
+  return line.startsWith('block') ? { sprite: 'guard', tone: 'guard' } : { sprite: 'snow', tone: 'ice' };
 }

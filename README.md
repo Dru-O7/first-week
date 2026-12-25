@@ -19,6 +19,7 @@ npm run dev
 |---|---|
 | `npm run check` | Types, for TypeScript and Svelte |
 | `npm test` | Engine, rules and content tests. Needs `git` on your path |
+| `npm run sim` | Five bots play 1,000 seeded runs each. Fails if a win rate leaves its target. `npm run sim 100` is quicker and rougher |
 | `npm run build` | Lints, including the layer rules, then builds into `dist/` |
 | `npm run size` | Fails if the build is over its size budget |
 | `npm run test:e2e` | Plays the built game in Chromium |
@@ -36,6 +37,8 @@ The browser tests need Chromium once: `npx playwright install chromium`.
 | `src/app` | Use cases, saves and what the screen shows | `game`, `content` |
 | `src/adapters` | Browser storage, clipboard, locks | `app` |
 | `src/ui` | Svelte components | `app` |
+
+`tools/bots.ts` holds the balance bots, and `tests/` has one folder per kind of test.
 
 A wrong import fails `npm run build`.
 
