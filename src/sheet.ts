@@ -16,7 +16,7 @@ const command = (name: string, does: string): Entry => ({ name, does, typed: tru
 const thing = (name: string, does: string): Entry => ({ name, does, typed: false });
 
 export const SHEET: Readonly<Record<Skill, readonly Entry[]>> = {
-  init: [command('git init', 'Makes Git watch this folder.')],
+  init: [command('git init -b main', 'Makes Git watch this folder, with a branch called `main`.')],
   status: [command('git status', 'Shows what is new, changed or staged.')],
   add: [command('git add {file.txt}', 'Picks a file for the next save.')],
   commit: [command('git commit -m "{What you did}"', 'Saves everything you picked.')],
@@ -31,7 +31,7 @@ export const SHEET: Readonly<Record<Skill, readonly Entry[]>> = {
   'new-repo': [thing('Repository', 'A project on GitHub. Tap **New repository** and give it a name.')],
   remote: [command('git remote add origin {address}', 'Connects this folder to GitHub, once.')],
   push: [command('git push -u origin {my-branch}', 'Sends a branch to GitHub for the first time.'), command('git push', 'Sends your new commits after that.')],
-  pull: [command('git pull', 'Gets new commits from GitHub.')],
+  pull: [command('git pull', 'Gets new commits from GitHub.'), command('git pull --no-rebase', 'Merges them, when `git pull` stops because you both have new commits.')],
   clone: [command('git clone {address}', 'Copies a project into a new folder. Go in with `cd` and its name.')],
   'open-pull': [thing('Pull request', 'Asks to add your branch to `main`. Push it, then tap **Compare & pull request**.')],
   'merge-pull': [thing('Merging it', 'Tap **Merge pull request**. Then use `git switch main` and `git pull`.')],
@@ -40,7 +40,7 @@ export const SHEET: Readonly<Record<Skill, readonly Entry[]>> = {
   stash: [command('git stash', 'Puts unsaved changes aside.')],
   'stash-pop': [command('git stash pop', 'Brings them back.')],
   revert: [command('git revert --no-edit {HEAD}', 'Undoes a commit with a new one. Safe after a push.')],
-  'reset-soft': [command('git reset --soft HEAD~{1}', 'Takes back your last commits and keeps their changes staged.')],
+  'reset-soft': [command('git reset --soft HEAD~{1}', 'Takes back your last commits and keeps their changes staged. Only do this before you push.')],
   'diff-staged': [command('git diff --staged', 'Shows what the next commit will save.')],
   graph: [command('git log --oneline --graph', 'Draws your commits. Add `--all` to see every branch.')],
   show: [command('git show {a1b2c3d}', 'Shows what a commit changed. Without an id, it takes the last one.')],
@@ -48,11 +48,11 @@ export const SHEET: Readonly<Record<Skill, readonly Entry[]>> = {
   'branch-delete': [command('git branch -d {my-branch}', 'Deletes a branch that is merged.')],
   tag: [command('git tag {v1.0}', 'Gives this commit a name that stays.')],
   rebase: [command('git rebase {main}', 'Puts your branch on top of another one. Only for your own branches.')],
-  force: [command('git push --force-with-lease', 'Replaces commits on GitHub after you changed them here.')],
+  force: [command('git push --force-with-lease', 'Replaces commits on GitHub after you changed them here. Never do this on a branch that others use.')],
   'cherry-pick': [command('git cherry-pick {a1b2c3d}', "Copies one commit to the branch you're on.")],
-  squash: [command('git rebase -i HEAD~{2}', 'Opens a list of your last commits. Change `pick` to `squash` to join one with the one above.')],
+  squash: [command('git rebase -i HEAD~{2}', 'Opens a list of your last commits. Change `pick` to `squash` to join one with the one above. Only do this before you push.')],
   blame: [command('git blame {file.txt}', 'Shows who last changed each line.')],
-  'reset-hard': [command('git reset --hard {HEAD~1}', 'Goes to another commit and throws away everything after it. Look twice!')],
+  'reset-hard': [command('git reset --hard {HEAD~1}', 'Goes to another commit and throws away the ones after it, with your unsaved changes. Look twice!')],
   reflog: [command('git reflog', 'Lists every commit you were on, even the lost ones.')],
   bisect: [command('git bisect start {HEAD} {v1.0}', 'Searches for the commit that broke something: first a broken one, then one that worked.'), command('git bisect good', 'Says that it works here. The other word is `bad`.'), command('git bisect reset', 'Ends the search and brings you back.')],
 };

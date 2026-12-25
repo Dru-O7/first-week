@@ -7,7 +7,7 @@
   import Rich from './Rich.svelte';
   import Sheet from './Sheet.svelte';
 
-  let { skills, onclose, onlist }: { skills: readonly Skill[]; onclose: () => void; /** Opens the checklist, once the player has got that far. */ onlist: (() => void) | null } = $props();
+  let { skills, onclose, onlist, ondays }: { skills: readonly Skill[]; onclose: () => void; /** To leave this day for another one. */ ondays: (() => void) | null; /** Opens the checklist, once the player has got that far. */ onlist: (() => void) | null } = $props();
   const groups = $derived(DAYS.map(({ about, steps }) => ({ about, entries: taught(steps).filter((skill) => skills.includes(skill)).flatMap((skill) => SHEET[skill]) })).filter(({ entries }) => entries.length > 0));
 </script>
 
@@ -16,6 +16,7 @@
     {#if groups.length === 0}<p>Nothing here yet. Every command you learn gets a line on this page.</p>{:else}<p>Change the <mark>yellow parts</mark> to your own names.</p>{/if}
     <a href="./commands.html">More commands, in pictures</a>
     {#if onlist}<button type="button" class="main" onclick={onlist}>Checklist for your own project</button>{/if}
+    {#if ondays}<button type="button" onclick={ondays}>Start at another day</button>{/if}
   </div>
   {#if groups.length > 0}
     <div class="groups">

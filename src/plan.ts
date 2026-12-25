@@ -16,11 +16,11 @@ export function keepLine(repo: Repo, { file, keep }: Keep): Repo {
   return sides ? write(repo, { [file]: sides[keep] }) : repo;
 }
 
-export function take(repo: Repo, step: Step): Pick<Result, 'repo' | 'kind' | 'command'> {
+export function take(repo: Repo, step: Step): Pick<Result, 'repo' | 'kind' | 'command' | 'output'> {
   if (typeof step === 'string') return run(repo, step);
   if (isList(step)) return closeList(repo, step.list);
   const next = isAct(step) ? perform(repo, step) : keepLine(repo, step);
-  return { repo: next, kind: next === repo ? 'refused' : 'done', command: null };
+  return { repo: next, kind: next === repo ? 'refused' : 'done', command: null, output: [] };
 }
 
 /** What can be done with GitHub from here. */
@@ -46,18 +46,22 @@ function choices(task: Task, repo: Repo): readonly Step[] {
   const loose = folderChanges(repo);
   const others = Object.keys(repo.branches).filter((name) => name !== repo.head);
   const clashed = Object.keys(repo.merging?.files ?? {});
+  // Saving a file that should stay out never helps, even if the goal is still in reach afterwards.
+  const spoilt = task.wanted.length > 0 && stagedChanges(repo).some(({ name }) => !task.wanted.includes(name));
   return [
     // The search has to come first. Without it, nobody knows which commit to undo.
     ...task.solution.filter((step) => !(uses('bisect') && uses('revert') && typeof step === 'string' && step.startsWith('git revert') && !repo.found?.startsWith(step.slice(-7)))),
-    ...(uses('amend') ? [`git commit --amend -m "${task.note ?? 'Save my work'}"`] : []),
+    ...(uses('reset-soft') || uses('squash') ? ['git reset --soft HEAD~1'] : []),
+    ...(uses('amend') || uses('squash') ? [`git commit --amend -m "${task.note ?? 'Save my work'}"`] : []),
     ...(uses('stash') ? ['git stash'] : []),
     ...(repo.stash.length > 0 ? ['git stash pop'] : []),
     ...[...loose.map(({ name }) => name), ...(repo.merging?.open ?? [])].map((name) => `git add ${name}`),
+    ...(loose.length > 1 && (task.wanted.length === 0 || loose.every(({ name }) => task.wanted.includes(name))) ? ['git add .'] : []),
     ...(lastCommit(repo) ? stagedChanges(repo).map(({ name }) => `git restore --staged ${name}`) : []),
     ...loose.filter(({ kind }) => kind !== 'new').map(({ name }) => `git restore ${name}`),
     ...clashed.flatMap((file): Step[] => [{ file, keep: 'ours' }, { file, keep: 'theirs' }]),
     ...(repo.merging ? ['git merge --abort'] : []),
-    `git commit -m "${task.note ?? 'Save my work'}"`,
+    ...(spoilt ? [] : [`git commit -m "${task.note ?? 'Save my work'}"`]),
     ...others.map((name) => `git switch ${name}`),
     ...onlineChoices(task, repo),
     ...others.map((name) => `git merge ${name}`),

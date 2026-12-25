@@ -48,6 +48,7 @@ export function checkSolutions(ids: readonly TaskId[]): void {
     }
     let repo = begin(task.start);
     let command: string | null = null;
+    let output: readonly string[] = [];
     expect(task.done(repo, null)).toBe(false);
     let opened = '';
     for (const step of task.solution) {
@@ -58,10 +59,10 @@ export function checkSolutions(ids: readonly TaskId[]): void {
       if (typeof step === 'string' && step.startsWith('git rebase -i')) opened = step;
       const ok = typeof step === 'string' && step !== opened ? git.type(translated(step, repo, git)).ok : true;
       const was = repo;
-      ({ repo, command } = take(repo, step));
+      ({ repo, command, output } = take(repo, step));
       expect(ok, JSON.stringify(step)).toBe(was.merging !== null || repo.merging === null); // Git calls a conflict a failure
     }
-    expect(task.done(repo, command)).toBe(true);
+    expect(task.done(repo, command, output)).toBe(true);
     const truth = git.read();
     if (repo.started) expect(seen(repo)).toEqual({ ...truth, messages: truth.messages.sort() });
     expect(seenMore(repo)).toEqual(git.readMore());

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import type { Repo } from '../../git/index';
   import { repoName, siteAt, urlOf, waiting } from '../../github/site';
   import type { Act } from '../../github/site';
@@ -10,13 +10,15 @@
   import Pulls from './Pulls.svelte';
 
   // The practice GitHub page. It uses GitHub's names for things, but it never leaves this browser.
-  let { repo, ideas, lead, solved, onact, onclose, onhint, onpaste }: { repo: Repo; /** The task's solution, for names to tap. */ ideas: readonly Step[]; /** What to click next, while that's being shown. */ lead: Act | null; solved: boolean; onact: (act: Act) => boolean; onclose: () => void; onhint: () => void; onpaste: (text: string) => void } = $props();
+  let { hidden, repo, ideas, lead, solved, onact, onclose, onhint, onpaste }: { /** Out of sight, but it keeps what was typed. */ hidden: boolean; repo: Repo; /** The task's solution, for names to tap. */ ideas: readonly Step[]; /** What to click next, while that's being shown. */ lead: Act | null; solved: boolean; onact: (act: Act) => boolean; onclose: () => void; onhint: () => void; onpaste: (text: string) => void } = $props();
 
   type View = { readonly tab: 'home' | 'new' | 'code' } | { readonly tab: 'issues'; readonly at: 'list' | 'new' | number } | { readonly tab: 'pulls'; readonly at: 'list' | number | { readonly branch: string } };
 
   let url = $state(untrack(() => siteAt(repo.online, repo.origin)?.[0] ?? (Object.keys(repo.online).length === 1 ? Object.keys(repo.online)[0] : undefined)));
   let view = $state.raw<View>({ tab: untrack(() => url) === undefined ? 'home' : 'code' });
   let name = $state('');
+  /** The name that already belongs to another repository. */
+  let taken = $state('');
   let screen = $state<HTMLElement>();
   const site = $derived(siteAt(repo.online, url ?? null)?.[1]);
   const idea = $derived(ideas.filter((step): step is Act => typeof step === 'object' && isAct(step)));
@@ -31,31 +33,40 @@
   function create(event: SubmitEvent): void {
     event.preventDefault();
     const next = urlOf(repoName(name));
+    taken = repo.online[next] === undefined ? '' : repoName(name);
     if (!onact({ act: 'new-repo', name })) return;
     url = next;
     go({ tab: 'code' });
   }
   // The page takes the focus when it opens, so the keyboard goes on from here.
-  $effect(() => screen?.focus({ preventScroll: true }));
+  $effect(() => {
+    if (!hidden) screen?.focus({ preventScroll: true });
+  });
+  /** A button that's gone after a tap takes the focus with it. */
+  async function keepFocus(): Promise<void> {
+    await tick();
+    if (!hidden && (document.activeElement === null || document.activeElement === document.body)) screen?.focus({ preventScroll: true });
+  }
 </script>
 
-<section class="page" aria-label="Practice GitHub">
+<section class="page" aria-label="Practice GitHub" {hidden}>
   <header>
     <button type="button" class="back" onclick={onclose}>← Your computer</button>
     <p class="where"><span class="path">github.example/{path}</span><span class="note">Practice page, not the real GitHub</span></p>
     {#if !solved}<button type="button" class="hint" onclick={onhint}>Hint</button>{/if}
   </header>
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-  <div class="screen" bind:this={screen} tabindex="0" role="group" aria-label="Page">
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+  <div class="screen" bind:this={screen} tabindex="0" role="group" aria-label="Page" onclick={() => void keepFocus()}>
     {#if view.tab === 'new'}
       <form onsubmit={create}>
-        <h3>Create a new repository</h3>
-        <label>Repository name<input bind:value={name} autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="40" /></label>
+        <h2>Create a new repository</h2>
+        <label>Repository name<input bind:value={name} oninput={() => (taken = '')} aria-describedby="repo-taken" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="40" /></label>
+        <p id="repo-taken" class="taken" role="alert">{taken === '' ? '' : `The team already has a repository called ${taken}. Pick another name.`}</p>
         {#if name === ''}<p class="tip">Need an idea? <button type="button" class="idea" onclick={() => (name = nameIdea)}>{nameIdea}</button></p>{/if}
         <button type="submit" class={['go', { lead: lead?.act === 'new-repo' }]} disabled={repoName(name) === ''}>Create repository</button>
       </form>
     {:else if view.tab === 'home' || !site || url === undefined}
-      <div class="bar"><h3>Repositories</h3><button type="button" class={['go', { lead: lead?.act === 'new-repo' }]} onclick={() => go({ tab: 'new' })}>New repository</button></div>
+      <div class="bar"><h2>Repositories</h2><button type="button" class={['go', { lead: lead?.act === 'new-repo' }]} onclick={() => go({ tab: 'new' })}>New repository</button></div>
       {#if Object.keys(repo.online).length === 0}<p class="none">Nothing here yet.</p>{/if}
       {#each Object.entries(repo.online) as [key, one] (key)}<button type="button" class="row" onclick={() => { url = key; go({ tab: 'code' }); }}><b>{one.name}</b></button>{/each}
     {:else}
@@ -82,6 +93,9 @@
 </section>
 
 <style>
+  .page[hidden] {
+    display: none;
+  }
   .page {
     display: flex;
     flex-direction: column;
@@ -144,8 +158,15 @@
     padding: 12px 18px;
     overflow: auto;
   }
-  .screen:focus {
-    outline: 0;
+  .screen:focus-visible {
+    outline-offset: -5px;
+  }
+  .taken {
+    color: var(--bad);
+    font-weight: 600;
+  }
+  .taken:empty {
+    display: none;
   }
   h2 {
     font-size: 20px;

@@ -1,23 +1,22 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { commitById, titleOf } from '../git/index';
   import type { Repo, Word } from '../git/index';
 
   // The list `git rebase -i` opens. A tap changes the word in front of a commit, so nobody has to know the editor.
-  let { repo, onclose }: { repo: Repo; onclose: (words: readonly Word[]) => void } = $props();
+  let { repo, joins, onflip, onclose }: { repo: Repo; /** The commits marked `squash`. */ joins: readonly string[]; onflip: (id: string) => void; onclose: (words: readonly Word[]) => void } = $props();
   const commits = $derived((repo.list?.commits ?? []).map((id) => ({ id, title: titleOf(commitById(repo, id) ?? { message: '' }) })));
-  let joined = $state<readonly string[]>([]);
-  const wordFor = (id: string): Word => (joined.includes(id) ? 'squash' : 'pick');
-  const flip = (id: string): void => {
-    joined = joined.includes(id) ? joined.filter((one) => one !== id) : [...joined, id];
-  };
+  const wordFor = (id: string): Word => (joins.includes(id) ? 'squash' : 'pick');
+  let section = $state<HTMLElement>();
+  onMount(() => section?.focus({ preventScroll: true }));
 </script>
 
-<section aria-labelledby="list-title">
+<section aria-labelledby="list-title" tabindex="-1" bind:this={section}>
   <h2 id="list-title">Git opened this list <span>Oldest first. Tap to change.</span></h2>
   <ol>
     {#each commits as { id, title }, i (id)}
-      <li class={{ joined: joined.includes(id) }}>
-        {#if i === 0}<span class="word">pick</span>{:else}<button type="button" class="word" aria-label="{wordFor(id)} {title}" onclick={() => flip(id)}>{wordFor(id)}</button>{/if}
+      <li class={{ joined: joins.includes(id) }}>
+        {#if i === 0}<span class="word">pick</span>{:else}<button type="button" class="word" aria-label="{wordFor(id)} {title}" onclick={() => onflip(id)}>{wordFor(id)}</button>{/if}
         <code>{id.slice(0, 7)}</code>
         <span class="title">{title}</span>
       </li>

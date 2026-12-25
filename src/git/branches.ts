@@ -1,12 +1,12 @@
 import { changes, folderChanges, get, historyOf, lastCommit, noted, put, resolve, savedFiles, tipOf } from './repo';
 import type { Commit, Files, Merging, Repo } from './repo';
-import { NOT_HERE, beyond, done, look, refuse } from './result';
+import { NOT_HERE, badName, beyond, done, look, plainName, refuse } from './result';
 import type { Help, Result, Runner } from './result';
 import { sinceGitHub, track } from './remote';
 import { save, stat } from './save';
 import { closest } from './words';
 
-const validName = (name: string): boolean => /^[A-Za-z0-9][\w./-]*$/.test(name) && !/\.\.|\/\/|\/$|\.$|\.lock$/.test(name);
+const simple = (name: string): boolean => /^[A-Za-z0-9][\w./-]*$/.test(name);
 
 const noBranch = (repo: Repo, name: string, command: string): Help => {
   const near = closest(name, Object.keys(repo.branches).filter((branch) => branch !== repo.head));
@@ -53,7 +53,8 @@ function blocked(repo: Repo, command: 'switch' | 'merge', { changed, fresh }: Mo
 }
 
 function create(repo: Repo, command: 'switch' | 'branch', name: string, at: string | undefined): Result {
-  if (!validName(name)) return refuse(repo, command, [`fatal: '${name}' is not a valid branch name`], { say: 'A branch name has no spaces. Use a dash, like `my-branch`.' });
+  if (!badName(name) && !simple(name)) return plainName(repo, command);
+  if (badName(name)) return refuse(repo, command, [`fatal: '${name}' is not a valid branch name`], { say: 'A branch name has no spaces. Use a dash, like `my-branch`.' });
   if (Object.hasOwn(repo.branches, name)) {
     return refuse(repo, command, [`fatal: a branch named '${name}' already exists`], { say: `There already is a branch called \`${name}\`.`, ...(name === repo.head ? {} : { fix: `git switch ${name}` }) });
   }
@@ -85,6 +86,7 @@ export const switchTo: Runner = (repo, words) => {
   // A branch that's only on GitHub so far gets a copy here.
   const fresh = !Object.hasOwn(repo.branches, first) && Object.hasOwn(repo.tracking, first);
   const target = fresh ? repo.commits.find(({ id }) => id === repo.tracking[first]) : tipOf(repo, first);
+  if (!target && resolve(repo, first)) return beyond(repo, 'switch', 'That is a commit, and `git switch` only goes to branches.');
   if (!target) return refuse(repo, 'switch', [`fatal: invalid reference: ${first}`], noBranch(repo, first, 'git switch'));
   if (first === repo.head && !repo.merging) return done(noted(repo, `checkout: moving from ${first} to ${first}`), 'switch', [...carried(repo), `Already on '${first}'`, ...sinceGitHub(repo)]);
   if (repo.merging) return merging;
@@ -151,6 +153,7 @@ export const merge: Runner = (repo, words) => {
   if (repo.merging) return refuse(repo, 'merge', [repo.merging.open.length > 0 ? 'error: Merging is not possible because you have unmerged files.' : 'fatal: You have not concluded your merge (MERGE_HEAD exists).'], { say: 'Finish the merge you started first.' });
   const other = name.startsWith('origin/') ? resolve(repo, name) : tipOf(repo, name);
   const ours = lastCommit(repo);
+  if (!other && resolve(repo, name)) return beyond(repo, 'merge', 'Real Git can merge any commit, but here you merge a branch by its name.');
   if (!other) return refuse(repo, 'merge', [`merge: ${name} - not something we can merge`], noBranch(repo, name, 'git merge'));
   if (!ours) return refuse(repo, 'merge', [], NOT_HERE);
   const [mine, others] = [historyOf(repo, ours.id), historyOf(repo, other.id)];

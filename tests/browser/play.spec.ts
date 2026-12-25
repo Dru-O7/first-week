@@ -232,6 +232,8 @@ test('from Day 1 to Day 2, and out of coffee there', async ({ page }) => {
   await page.goto('/');
   await next(page).click();
   await page.getByRole('button', { name: 'Start Day 2' }).click();
+  await expect(page.getByRole('heading', { name: 'Day 2: Try things safely' })).toBeVisible();
+  await page.getByRole('button', { name: 'Start Day 2' }).click();
   await cups(page, 5);
   await type(page, 'git switch -c dark-mode');
   await next(page).click();
@@ -345,7 +347,7 @@ test('the cheat sheet grows with what the player learned, and never gives the cu
   await expect(box(page)).toHaveValue('git ini'); // what was typed is still there
   await type(page, 'git init');
   await look.click();
-  await expect(sheet.getByText('Makes Git watch this folder.')).toBeVisible();
+  await expect(sheet.getByText('Makes Git watch this folder, with a branch called main.')).toBeVisible();
   await expect(sheet.locator('dt')).toHaveCount(1);
   await expect(sheet.getByRole('button', { name: 'Checklist for your own project' })).toHaveCount(0);
   await fits(page);
@@ -376,7 +378,8 @@ test('the launch, the checklist with its copy buttons, and starting over', async
   await expect(list.getByText('Your project is on GitHub!')).toBeVisible();
   await list.getByRole('button', { name: 'Close' }).click();
   // The checklist and the whole sheet stay, also in a new first week.
-  await page.getByRole('button', { name: 'Start over from Day 1' }).click();
+  await page.getByRole('button', { name: 'Start at another day' }).click();
+  await page.getByRole('button', { name: /^Day 1/ }).click();
   await page.getByRole('button', { name: 'Cheat sheet' }).click();
   await expect(page.getByText('Gets new commits from GitHub.')).toBeVisible();
   await page.getByRole('button', { name: 'Checklist for your own project' }).click();
@@ -519,7 +522,8 @@ test('after the launch there is more to learn, and the last day has its own end'
   await page.reload();
   await expect(page.getByRole('heading', { name: "You're Head of Git!" })).toBeVisible();
   await fits(page);
-  await page.getByRole('button', { name: 'Start over from Day 1' }).click();
+  await page.getByRole('button', { name: 'Start at another day' }).click();
+  await page.getByRole('button', { name: /^Day 1/ }).click();
   await expect(page.getByRole('heading', { name: 'Day 1' })).toBeVisible();
   await cups(page, 5);
 });
@@ -568,4 +572,157 @@ test('work put aside waits in a drawer, and what changed is in view after a diff
   await page.reload();
   await type(page, 'git diff --staged');
   await expect(page.getByText('+<p>Plant food: 500 dollars</p>')).toBeInViewport({ ratio: 0.95 });
+});
+
+test('the first screen says what this game teaches, and Day 2 says what main is', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByText('you learn Git, which keeps every version of your files')).toBeVisible();
+  await fits(page);
+  await openAt(page, { ...startDay(newGame()), screen: 'day-done' });
+  await page.evaluate((text) => localStorage.setItem('first-week', text), save({ ...startDay(newGame()), screen: 'day-done' }));
+  await page.reload();
+  await page.getByRole('button', { name: 'Start Day 2' }).click();
+  await expect(page.getByText('Git calls it main')).toBeVisible();
+  await fits(page);
+  await page.getByRole('button', { name: 'Start Day 2' }).click();
+  await expect(page.getByText('Make a branch called')).toBeVisible();
+});
+
+test('whoever started too late can go back to Day 1, and is told what that means', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'I know the basics' }).click();
+  await page.getByRole('button', { name: 'Start Day 4' }).click();
+  await page.getByRole('button', { name: 'Cheat sheet' }).click();
+  await page.getByRole('button', { name: 'Start at another day' }).click();
+  const days = page.getByRole('dialog', { name: 'Start at another day' });
+  await expect(days.getByText('You leave Day 4')).toBeVisible();
+  await fits(page);
+  await days.getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByRole('heading', { name: 'Day 4' })).toBeVisible();
+  await page.getByRole('button', { name: 'Cheat sheet' }).click();
+  await page.getByRole('button', { name: 'Start at another day' }).click();
+  await days.getByRole('button', { name: /^Day 1/ }).click();
+  await expect(page.getByRole('heading', { name: 'Day 1' })).toBeVisible();
+  await expect(page.getByText('Make Git start watching the project folder.')).toBeVisible();
+});
+
+test('a branch and a tag may have the same name', async ({ page }) => {
+  let game = startOf(4);
+  while (game.task !== 'tag') game = forward(game);
+  await openAt(page, game);
+  await type(page, 'git branch v1.0');
+  await type(page, 'git tag v1.0');
+  await expect(page.getByText('You learned')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Commits' }).getByText('v1.0', { exact: true })).toHaveCount(2);
+  await page.reload();
+  await expect(page.getByText('You learned')).toBeVisible();
+});
+
+test('an old tab follows the newer one, and never saves over it', async ({ page, context }) => {
+  await open(page, 0);
+  const other = await context.newPage();
+  await other.goto('/');
+  await type(other, 'git init');
+  await expect(page.getByText('You learned')).toBeVisible();
+  await next(other).click();
+  await expect(page.getByText('Look at what Git sees.')).toBeVisible();
+  await type(page, 'git status');
+  await expect(other.getByText('You learned')).toBeVisible();
+});
+
+test('a reload in the middle of a task keeps what was said and chosen', async ({ page }) => {
+  let game = startOf(5);
+  while (!game.repo.list) game = forward(game);
+  await openAt(page, game);
+  await page.getByRole('button', { name: 'pick Fix typo', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'squash Fix typo', exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'squash Fix typo', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Hint', exact: true }).click();
+  const said = page.locator('.bubble');
+  const text = await said.innerText();
+  await page.reload();
+  await expect(said).toHaveText(text, { useInnerText: true });
+});
+
+test('the Back button closes the GitHub page, and a half-filled form is still there later', async ({ page }) => {
+  let game = startOf(2);
+  while (game.task !== 'issue') game = forward(game);
+  await page.goto('/commands.html');
+  await openAt(page, game);
+  await page.getByRole('button', { name: 'Open GitHub' }).click();
+  const github = page.getByRole('region', { name: 'Practice GitHub' });
+  await github.getByRole('button', { name: /^Issues/ }).click();
+  await github.getByRole('button', { name: 'New issue' }).click();
+  await github.getByLabel('Add a title').fill('Half a tit');
+  await page.goBack();
+  await expect(github).toBeHidden();
+  await expect(box(page)).toBeVisible();
+  await page.getByRole('button', { name: 'Open GitHub' }).click();
+  await expect(github.getByLabel('Add a title')).toHaveValue('Half a tit');
+  await github.getByRole('button', { name: '← Your computer' }).click();
+  await expect(github).toBeHidden();
+  await page.getByRole('button', { name: 'Open GitHub' }).click();
+  await expect(github).toBeVisible();
+  // The page adds one step to the way back, however often it opens.
+  await page.goBack();
+  await expect(github).toBeHidden();
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: 'Git commands in pictures' })).toBeVisible();
+});
+
+test('the keyboard always has somewhere to go', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'for people with a keyboard');
+  await openAt(page, startOf(2));
+  await page.getByRole('button', { name: 'Open GitHub' }).click();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  const screen = page.getByRole('group', { name: 'Page', exact: true });
+  await expect(screen).toBeFocused();
+  expect(await screen.evaluate((one) => getComputedStyle(one).outlineStyle)).toBe('solid');
+  await page.getByRole('button', { name: 'New repository' }).press('Enter');
+  await expect(screen).toBeFocused();
+  await page.getByRole('button', { name: '← Your computer' }).press('Enter');
+  await expect(box(page)).toBeFocused();
+});
+
+test('a repository name that is taken says so', async ({ page }) => {
+  let game = startOf(2);
+  while (game.task !== 'remote') game = forward(game);
+  await openAt(page, game);
+  await page.getByRole('button', { name: 'Open GitHub' }).click();
+  await page.getByRole('button', { name: 'team', exact: true }).click();
+  await page.getByRole('button', { name: 'New repository' }).click();
+  await page.getByLabel('Repository name').fill('plant app');
+  await page.getByRole('button', { name: 'Create repository' }).click();
+  await expect(page.getByRole('alert')).toHaveText('The team already has a repository called plant-app. Pick another name.');
+  await fits(page);
+  await page.getByLabel('Repository name').fill('plant app 2');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('on a phone, Run puts the keyboard away and shows the answer', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'only phones have that keyboard');
+  let game = startOf(0);
+  while (game.task !== 'choose') game = forward(game);
+  await openAt(page, game);
+  await box(page).tap();
+  // The browser says so when its keyboard covers a part of the page. Here there is none, so it's made up.
+  await page.evaluate(() => Object.defineProperty(visualViewport, 'height', { configurable: true, get: () => 330 }));
+  await type(page, 'git status');
+  await expect(box(page)).not.toBeFocused();
+  // The file names are what matters, and the empty space makes room for them.
+  for (const name of ['homepage.html', 'lunch-order.txt']) await expect(page.getByRole('log').getByText(name)).toBeInViewport({ ratio: 0.9 });
+  expect(await page.getByRole('log').evaluate((one) => one.clientHeight)).toBeGreaterThan(90);
+  await fits(page);
+});
+
+test('messages are read out by one part of the page that never goes away', async ({ page }) => {
+  await open(page, 0);
+  const live = page.locator('.live');
+  await expect(live).toHaveAttribute('aria-live', 'polite');
+  await live.evaluate((one) => { one.dataset['same'] = 'yes'; });
+  await type(page, 'git init');
+  await expect(live).toContainText('I feel calmer already');
+  await expect(live).toHaveAttribute('data-same', 'yes');
 });

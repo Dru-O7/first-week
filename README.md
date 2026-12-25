@@ -29,7 +29,7 @@ The app launches after Day 3, and you get a checklist for your own first project
 - **Any correct solution counts.** The game checks the result, not what you typed.
 - **Hints are free.** The first press says which command helps, and the second shows the whole line.
 - **Mistakes cost coffee.** A real command that doesn't help uses up one of the boss's five cups. With none left, the day starts again. Typos, looking around and new commands never cost any.
-- **The cheat sheet is always one tap away.** It lists every command you've learned so far.
+- **The cheat sheet is always one tap away.** It lists every command you've learned so far. It also lets you start at another day.
 
 Everything runs in your browser, and your progress is saved there. There is no account, no server and no tracking. The practice GitHub page isn't connected to the real one.
 

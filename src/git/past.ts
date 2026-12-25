@@ -3,7 +3,7 @@ import { noCommit } from './change';
 import { diffLines, showDiff } from './diff';
 import { changes, commitById, get, historyOf, lastCommit, noted, resolve, titleOf } from './repo';
 import type { Commit, Files, Repo } from './repo';
-import { NOT_HERE, beyond, done, look, noFile, refuse } from './result';
+import { NOT_HERE, beyond, done, hasStar, look, noFile, refuse } from './result';
 import { sinceGitHub } from './remote';
 import type { Result, Runner } from './result';
 import { authorOf, stat } from './save';
@@ -32,6 +32,7 @@ export const show: Runner = (repo, words) => {
   if (name.startsWith('-') || extra !== undefined) return refuse(repo, 'show', [], NOT_HERE);
   if (!lastCommit(repo)) return beyond(repo, 'show', 'There are no saves to show yet.');
   const commit = resolve(repo, name);
+  if (!commit && (name.includes(':') || get(lastCommit(repo)?.files ?? {}, name) !== undefined || get(repo.folder, name) !== undefined)) return beyond(repo, 'show', 'Real Git can show one file too, but here `git show` takes a commit.');
   if (!commit) return noCommit(repo, 'show', name);
   if (commit.parents.length > 1) {
     const mixed = Object.keys(commit.files).some((file) => commit.parents.every((id) => get(commitById(repo, id)?.files ?? {}, file) !== get(commit.files, file)));
@@ -70,6 +71,7 @@ export const blame: Runner = (repo, words) => {
   const [file, extra] = words;
   if (file === undefined) return beyond(repo, 'blame', 'Put a file name after `git blame`.');
   if (file.startsWith('-') || extra !== undefined) return refuse(repo, 'blame', [], NOT_HERE);
+  if (hasStar(file)) return beyond(repo, 'blame', 'Look at one file at a time, and type its whole name.');
   const last = lastCommit(repo);
   if (!last || repo.merging) return beyond(repo, 'blame', repo.merging ? 'Finish the merge first.' : 'Nothing is saved yet.');
   const saved = get(last.files, file);
@@ -122,7 +124,7 @@ function search(repo: Repo): Result {
   if (bad === null || good.length === 0) return done(repo, 'bisect', [`status: waiting for ${bad === null && good.length === 0 ? 'both good and bad commits' : bad === null ? 'bad commit, 1 good commit known' : 'good commit(s), bad commit known'}`]);
   const known = new Set(good.flatMap((id) => [...historyOf(repo, id)]));
   const open = repo.commits.filter(({ id }) => historyOf(repo, bad).has(id) && !known.has(id));
-  if (open.length === 0) return beyond({ ...repo, bisect: null }, 'bisect', 'The broken commit has to be newer than the one that works. Start again.');
+  if (open.length === 0 || good.some((id) => !historyOf(repo, bad).has(id))) return beyond({ ...repo, bisect: null }, 'bisect', 'The broken commit has to be newer than the one that works. Start again.');
   if (open.some(({ parents }) => parents.length !== 1)) return beyond(repo, 'bisect', 'There is a merge in between, and we don\'t need that here.');
   if (open.length === 1) {
     const [found] = open as [Commit];

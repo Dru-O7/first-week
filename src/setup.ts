@@ -2,7 +2,7 @@ import { emptyFolder, run, write } from './git/index';
 import type { Repo } from './git/index';
 import { isAct, perform, siteAt, urlOf } from './github/site';
 import type { Site } from './github/site';
-import type { Setup } from './tasks';
+import type { Setup, Task } from './tasks';
 
 // What tasks start from, shared by all days.
 
@@ -26,3 +26,5 @@ export const SHARED: Setup = [...LINKED, 'git push -u origin main'];
 export const siteOf = (repo: Repo): Site | undefined => siteAt(repo.online, repo.origin)?.[1];
 /** True when the newest commit of a branch is the same here and on GitHub. */
 export const sameOnline = (repo: Repo, branch: string): boolean => repo.branches[branch] !== undefined && repo.branches[branch] === siteOf(repo)?.branches[branch];
+/** For a task that only looks: the right command, and it showed the right thing. */
+export const showed = (want: string, text: string): Task['done'] => (_repo, command, output = []) => command === want && output.some((line) => line.includes(text));

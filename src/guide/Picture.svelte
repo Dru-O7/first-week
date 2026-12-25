@@ -134,7 +134,8 @@
     --pale: var(--code);
   }
   .asleep > div:not(.folder) {
-    opacity: 0.4;
+    --bright: var(--soft);
+    --pale: var(--code);
   }
   dt {
     color: var(--bright);

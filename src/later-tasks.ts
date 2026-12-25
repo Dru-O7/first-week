@@ -2,7 +2,7 @@ import { folderChanges, get, historyOf, lastCommit, savedFiles, stagedChanges, t
 import type { Commit, Files, Repo } from './git/index';
 import type { Person, Team } from './github/site';
 import type { Maker, Names, Setup, Task } from './tasks';
-import { NOTE, SHARED, URL, at, begin, html, sameOnline } from './setup';
+import { NOTE, SHARED, URL, at, begin, html, sameOnline, showed } from './setup';
 
 // The tasks of Days 4 to 7: undoing, tidying up, rewriting history and finding what broke.
 
@@ -32,11 +32,15 @@ const clean = (repo: Repo): boolean => stagedChanges(repo).length === 0 && folde
 function idOf(setup: Setup, title: string): string {
   return begin(setup).commits.findLast((commit) => titleOf(commit) === title)?.id.slice(0, 7) ?? '';
 }
+/** Nothing that's on `main` got lost on the way. */
+const keepsMain = (repo: Repo, branch: string): boolean => Object.entries(tipOf(repo, 'main')?.files ?? {}).every(([name, text]) => get(tipOf(repo, branch)?.files ?? {}, name) === text);
+/** True when a branch still has the commit with this message. */
+const has = (repo: Repo, title: string, branch = repo.head): boolean => past(repo, branch).some((commit) => titleOf(commit) === title);
 /** True when a branch builds on the newest `main`, in one straight line. */
 function onTop(repo: Repo, branch: string, count: number): boolean {
   const main = historyOf(repo, repo.branches['main']);
   const own = past(repo, branch).filter(({ id }) => !main.has(id));
-  return past(repo, branch).some(({ id }) => id === repo.branches['main']) && own.length === count && own.every(({ parents }) => parents.length === 1);
+  return past(repo, branch).some(({ id }) => id === repo.branches['main']) && own.length === count && own.every(({ parents }) => parents.length === 1) && keepsMain(repo, branch);
 }
 
 /** The same thing with two letters mixed up. */
@@ -137,7 +141,7 @@ export const LATER: Readonly<Record<LaterId, Maker>> = {
     message: at(['My last commit told everyone to water their phone. It is on GitHub already, so please undo it properly!', 'Someone watered their laptop because of my last commit. Everybody has it already, so undo it with a new one!', 'My last commit says "Water your cat", and the cats are angry. It is on GitHub already, so please undo it properly!'], turn),
     goal: "Undo Sam's last commit with a new commit.",
     start: [...SHARED, ...from('sam', 'Improve homepage', { 'homepage.html': at(BROKEN, turn) })],
-    done: (repo) => past(repo).length === 3 && get(savedFiles(repo), 'homepage.html') === HOME && clean(repo),
+    done: (repo) => past(repo).length === 3 && has(repo, 'Improve homepage') && get(savedFiles(repo), 'homepage.html') === HOME && clean(repo),
     solution: ['git revert --no-edit HEAD'], uses: ['revert'], teaches: 'revert',
     reply: 'My mistake is history now, and so is the fix.',
     lesson: '`git revert` undoes a commit by adding a new one, so it is safe after a push.',
@@ -208,7 +212,7 @@ export const LATER: Readonly<Record<LaterId, Maker>> = {
       message: at(["Leo made the whole app pink, and it's on GitHub! Undo his commit, and send that to GitHub too.", "Leo's logo spins now, and I feel seasick! Undo his commit, and send that to GitHub too.", 'Leo made all the letters tiny, and now I need new glasses! Undo his commit, and send that to GitHub too.'], turn),
       goal: "Undo Leo's last commit with a new one, and send it to GitHub.",
       start: [...SHARED, ...from('leo', message, { [file]: `/* ${message} */\n` })],
-      done: (repo) => past(repo, 'main').length === 3 && get(tipOf(repo, 'main')?.files ?? {}, file) === undefined && sameOnline(repo, 'main'),
+      done: (repo) => past(repo, 'main').length === 3 && has(repo, message, 'main') && get(tipOf(repo, 'main')?.files ?? {}, file) === undefined && sameOnline(repo, 'main'),
       solution: ['git revert --no-edit HEAD', 'git push'], uses: ['revert', 'push'],
       reply: 'My eyes thank you! Leo needs a minute.',
       lesson: 'Your team gets the undo like any other commit, because a revert is one.',
@@ -236,7 +240,7 @@ export const LATER: Readonly<Record<LaterId, Maker>> = {
       message: at(['Sam staged something in the shop, and `git diff` shows nothing. Look at it before you save it.', "There's a staged change in the shop, and nobody remembers it. What is it?", 'Always read what you are about to save. What did Sam stage in the shop?'], turn),
       goal: 'See what changed in the files that are staged.',
       start: [...SHARED, ...put({ 'shop.html': good }, 'Add shop'), { 'shop.html': bad }, 'git add .'],
-      done: (_repo, command) => command === 'diff-staged',
+      done: showed('diff-staged', 'shop.html'),
       look: 'diff-staged', solution: ['git diff --staged'], uses: ['diff-staged'], teaches: 'diff-staged',
       reply: at(['500 dollars? Good thing you looked.', 'Paid in hugs? Good thing you looked.', 'We sell dog food now? Good thing you looked.'], turn),
       lesson: '`git diff --staged` shows what the next commit will save.',
@@ -259,7 +263,7 @@ export const LATER: Readonly<Record<LaterId, Maker>> = {
       message: at(["The last commit only says \"Small fix\", and that's never good! What did it change?", 'Sam called his commit "Small fix". I\'m scared, so what did it change?', 'Someone saved a "Small fix" while I got coffee! What is in it?'], turn),
       goal: 'See what the last commit changed.',
       start: [...SHARED, ...put({ 'fern.html': '<p>Name: Fern</p>\n' }, 'Add fern'), 'git push', ...from('sam', 'Small fix', { 'fern.html': `<p>Name: ${name}</p>\n` })],
-      done: (_repo, command) => command === 'show',
+      done: showed('show', 'Small fix'),
       look: 'show', solution: ['git show'], uses: ['show'], teaches: 'show',
       reply: `Our fern is called ${name} now? I need to sit down.`,
       lesson: '`git show` prints the last commit and what it changed.',
@@ -313,7 +317,7 @@ export const LATER: Readonly<Record<LaterId, Maker>> = {
     message: at(['I staged a change to the welcome text, and now I forgot what it was. Can you look?', 'Before you save my welcome text, please check it. I wrote it on a Friday.', 'Is my new welcome text any good? It is staged already.'], turn),
     goal: 'See what changed in the files that are staged.',
     start: [...SHARED, ...put({ 'welcome.html': '<p>Welcome!</p>\n' }, 'Add welcome text'), { 'welcome.html': '<p>Oh no, a customer!</p>\n' }, 'git add .'],
-    done: (_repo, command) => command === 'diff-staged',
+    done: showed('diff-staged', 'welcome.html'),
     look: 'diff-staged', solution: ['git diff --staged'], uses: ['diff-staged'],
     reply: "It's honest, at least.",
     lesson: 'After `git add`, a plain `git diff` shows nothing, so add `--staged`.',
@@ -333,7 +337,7 @@ export const LATER: Readonly<Record<LaterId, Maker>> = {
     message: at(['I just made a commit with my elbow. What is in it?', 'My last commit says "stuff", and I believe that. What stuff was it?', "I saved something, but I wasn't looking. Can you tell me what?"], turn),
     goal: 'See what the last commit changed.',
     start: [...SHARED, ...from('sam', 'Stuff', { 'stuff.txt': at(['jjjjjjjjjj\n', 'buy milk\n', 'is this thing on?\n'], turn) })],
-    done: (_repo, command) => command === 'show',
+    done: showed('show', 'Stuff'),
     look: 'show', solution: ['git show'], uses: ['show'],
     reply: "Ah, that. I'd like to say it was on purpose.",
     lesson: 'Put an id from `git log` after `git show` to see an older commit.',
@@ -425,7 +429,7 @@ export const LATER: Readonly<Record<LaterId, Maker>> = {
       message: at([`Let's get \`${branch}\` ready for review. Put it on top of \`main\`, make it one commit, and send it.`, `I'll read \`${branch}\` tonight, with tea. One commit, on top of \`main\`, and on GitHub, please.`, `Last one today, and it's all you learned. One tidy commit on top of \`main\`, then send it.`], turn),
       goal: `Put \`${branch}\` on top of \`main\` as one commit, and send it to GitHub.`,
       start: movedOn(feature, true, put({ [file]: `${html(thing)}<p>Enjoy!</p>\n` }, 'Fix typo')),
-      done: (repo) => onTop(repo, branch, 1) && sameOnline(repo, branch),
+      done: (repo) => onTop(repo, branch, 1) && sameOnline(repo, branch) && get(tipOf(repo, branch)?.files ?? {}, file) === `${html(thing)}<p>Enjoy!</p>\n`,
       solution: ['git rebase main', 'git rebase -i HEAD~2', { list: ['pick', 'squash'] }, 'git push --force-with-lease'], uses: ['rebase', 'squash', 'force'], note: `Add ${thing}`,
       reply: 'I have nothing to complain about. That never happens.',
       lesson: 'Tidy your own branch before others read it, and leave `main` alone.',
@@ -487,7 +491,7 @@ export const LATER: Readonly<Record<LaterId, Maker>> = {
       message: at([`Our fern is called ${name} again, and I want to know who did it! Who wrote that line?`, `Who named the fern ${name}? I'm not angry, I'm just very curious!`, `Somebody called our fern ${name}, and nobody admits it! Can Git tell us?`], turn),
       goal: 'Find out who wrote each line of `fern.html`.',
       start: [...SHARED, ...from('leo', 'Add fern', { 'fern.html': '<h1>Fern</h1>\n<p>Name: Fern</p>\n<p>Likes: shade</p>\n' }), ...from('sam', 'Small fix', { 'fern.html': `<h1>Fern</h1>\n<p>Name: ${name}</p>\n<p>Likes: shade</p>\n` })],
-      done: (_repo, command) => command === 'blame',
+      done: showed('blame', `Name: ${name}`),
       look: 'blame', solution: ['git blame fern.html'], uses: ['blame'], teaches: 'blame',
       reply: "It was Sam! Honestly, I'm not even surprised.",
       lesson: '`git blame` shows who last changed each line of a file, and in which commit.',
@@ -557,7 +561,7 @@ export const LATER: Readonly<Record<LaterId, Maker>> = {
       message: at([`Now ${found.what} is wrong too, and it worked in \`v1.0\`. Find the commit, undo it, and I'll have nothing left to teach you.`, `One last search: ${found.what} broke after \`v1.0\`. Find out which commit did it, then undo it safely.`, `Since \`v1.0\`, somebody broke ${found.what}. Find the commit, then undo it with a new one.`], turn),
       goal: `Find the commit that broke ${found.what}, and undo it on \`main\`.`,
       start,
-      done: (repo) => repo.bisect === null && get(tipOf(repo, 'main')?.files ?? {}, found.app.file) === found.app.good && past(repo, 'main').length === 7,
+      done: (repo) => repo.bisect === null && get(tipOf(repo, 'main')?.files ?? {}, found.app.file) === found.app.good && past(repo, 'main').length === 7 && has(repo, title, 'main'),
       solution: [...steps, `git revert --no-edit ${idOf(start, title)}`], uses: ['bisect', 'revert'], app: found.app,
       reply: 'You found it, you fixed it, and nobody panicked. I have nothing left to teach you.',
       lesson: 'Search with `git bisect`, undo with `git revert`: that is how experts fix things.',
@@ -570,7 +574,7 @@ export const LATER: Readonly<Record<LaterId, Maker>> = {
       message: at([`The cactus page says "${bad}", and people are asking me about it. Who wrote that?`, `"${bad}" is on the cactus page, and I only do logos. Who was it?`, `Somebody wrote "${bad}" on my cactus page. I demand a name!`], turn),
       goal: 'Find out who wrote each line of `cactus.html`.',
       start: [...SHARED, ...from('leo', 'Add cactus', { 'cactus.html': `<h1>Cactus</h1>\n<p>${good}</p>\n` }), ...from('sam', 'Update cactus', { 'cactus.html': `<h1>Cactus</h1>\n<p>${bad}</p>\n` })],
-      done: (_repo, command) => command === 'blame',
+      done: showed('blame', bad),
       look: 'blame', solution: ['git blame cactus.html'], uses: ['blame'],
       reply: 'Sam. I shall draw him with big ears.',
       lesson: 'With the id from `git blame`, `git show` tells you the rest of the story.',

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { emptyFolder, run, write } from '../../src/git/index';
 import { isAct, siteAt, urlOf } from '../../src/github/site';
-import { PATIENCE, click, edit, hint, keep, known, learned, load, newGame, nextStep, nextTask, offered, openDay, restartDay, save, skipTo, startDay, taskOf, type } from '../../src/game';
+import { PATIENCE, click, edit, flip, hint, keep, known, learned, load, newGame, nextStep, nextTask, offered, openDay, restartDay, save, skipTo, startDay, taskOf, type } from '../../src/game';
 import type { Game } from '../../src/game';
 import { DAYS, LEVELS, PRACTICE, SKILLS, isList, isTyped, namesFor, taskFor } from '../../src/tasks';
 import type { Step, TaskId } from '../../src/tasks';
@@ -104,19 +104,21 @@ describe('practice', () => {
       game = startDay(game, Math.min(day + 1, DAYS.length - 1));
     }
     for (const skill of SKILLS) expect(game.skills[skill]?.alone ?? 0, skill).toBeGreaterThan(skill === 'conflict' ? -1 : 0);
-    expect([...new Set(order)]).toEqual(['practice-init', 'practice-save', 'practice-status', 'practice-diff', 'practice-log', 'practice-branch', 'practice-merge', 'practice-unstage', 'practice-connect', 'practice-pull', 'practice-clone', 'practice-ask', 'practice-issue', 'practice-amend', 'practice-stash', 'practice-stash-pop', 'practice-revert', 'practice-diff-staged', 'practice-graph', 'practice-show', 'practice-fetch', 'practice-rebase', 'practice-force', 'practice-cherry-pick', 'practice-reset-hard', 'practice-blame', 'practice-reflog']);
+    expect([...new Set(order)]).toEqual(['practice-init', 'practice-save', 'practice-status', 'practice-diff', 'practice-branch', 'practice-merge', 'practice-log', 'practice-connect', 'practice-pull', 'practice-clone', 'practice-ask', 'practice-issue', 'practice-amend', 'practice-stash', 'practice-stash-pop', 'practice-revert', 'practice-diff-staged', 'practice-graph', 'practice-show', 'practice-fetch', 'practice-rebase', 'practice-force', 'practice-cherry-pick', 'practice-reset-hard', 'practice-blame', 'practice-reflog']);
   });
   const second = (game: Game): TaskId => nextTask(next(game)).task;
   test('starts with the oldest command, then the ones never used alone', () => {
     expect(reach('practice-init').step).toBe(2);
     expect(reach('practice-save').step).toBe(5);
   });
-  test('a command that needed the answer comes back sooner', () => {
+  test('a command that needed the answer comes back sooner, after two other tasks', () => {
     let game = reach('practice-init');
     game = type(hint(hint(game)), 'git init');
     expect(game.skills.init?.shaky).toBe(1);
     game = reach('commit', nextTask(game));
-    expect(second(game)).toBe('practice-init');
+    expect(second(game)).toBe('practice-save');
+    expect(second(reach('diff', game))).toBe('practice-status');
+    expect(second(reach('restore', game))).toBe('practice-init');
   });
 });
 
@@ -212,7 +214,7 @@ describe('Day 3', () => {
     expect(game).toMatchObject({ screen: 'day-intro', day: 2, task: 'new-repo' });
     expect(load(save(game)).screen).toBe('day-intro');
     expect(startDay(game).screen).toBe('task');
-    expect(openDay(game, 1).screen).toBe('task');
+    expect(openDay(game, 4).screen).toBe('task');
   });
   test('any name will do for a repository, and spaces turn into dashes', () => {
     const game = click(reach('new-repo'), { act: 'new-repo', name: ' My plant app! ' });
@@ -288,7 +290,7 @@ describe('saving', () => {
   });
   test('a reload brings everything back', () => {
     const game = type(type(reach('choose'), 'git add .'), 'git init');
-    expect(load(save(game))).toEqual({ ...game, said: null, shown: null, beat: 0 });
+    expect(load(save(game))).toEqual({ ...game, shown: null, beat: 0 });
   });
   test.each([null, '', '{', '[]', '{"version":1}', '{"version":2}'])('a broken save starts fresh: %s', (text) => expect(load(text)).toEqual(newGame()));
   test('someone who finished the first five tasks goes on with the sixth', () => {
@@ -377,5 +379,100 @@ describe('Days 4 to 7', () => {
     const old = JSON.parse(save(reach('pull'))) as { repo: Record<string, unknown> };
     for (const key of ['tags', 'stash', 'reflog', 'list', 'bisect', 'loose', 'found']) delete old.repo[key];
     expect(load(JSON.stringify(old))).toMatchObject({ screen: 'task', day: 2, task: 'pull', repo: { stash: [], bisect: null } });
+  });
+});
+
+describe('what a review found', () => {
+  const lines = (game: Game, ...typed: readonly string[]): Game => typed.reduce(type, game);
+  test('picking the wrong file before the first commit puts the files back, and hints never say to save it', () => {
+    const game = reach('add');
+    for (const line of ['git add lunch-order.txt', 'git add .']) {
+      const wrong = type(game, line);
+      expect(wrong, line).toMatchObject({ screen: 'task', patience: PATIENCE, repo: game.repo, said: { text: expect.stringContaining('I put the files back') as string } });
+      expect(hint(hint(wrong)).said?.fix).toBe(`git add ${taskOf(game).wanted[0] ?? ''}`);
+    }
+  });
+  test('someone who needs every answer on Days 1 to 3 still practises what is new later', () => {
+    let game = startDay(newGame());
+    const later: (readonly [number, TaskId])[] = [];
+    for (let day = 0; day < DAYS.length; day += 1) {
+      if (day > 0) game = startDay(game, day);
+      let last = -1;
+      while (game.screen !== 'day-done') {
+        if (game.screen === 'solved') { game = nextTask(game); continue; }
+        if (PRACTICE.includes(game.task) && game.step !== last) later.push([day, game.task]);
+        last = game.step;
+        game = next(day < 3 ? hint(hint(game)) : game);
+      }
+    }
+    later.forEach(([, id], i) => expect(later.slice(i + 1, i + 3).map(([, other]) => other), id).not.toContain(id));
+    for (const day of [3, 4, 5, 6]) {
+      const today = DAYS[day]?.steps ?? [];
+      const own = later.filter(([when, id]) => when === day && taskFor(id, namesFor(0)).uses.some((skill) => today.some((step) => step !== 'practice' && taskFor(step, namesFor(0)).teaches === skill)));
+      expect(own.length, `Day ${day + 1}`).toBeGreaterThanOrEqual(2);
+    }
+  });
+  test('after a typo, only commands the player has met are suggested', () => {
+    const game = reach('choose');
+    expect(type(game, 'git watch').said?.fix).toBeUndefined();
+    expect(type(game, 'GIT ADD homepage.html').said?.fix).toBe('git add homepage.html');
+    expect(type(reach('switch'), 'git swich main').said?.fix).toBe('git switch main');
+  });
+  test('a reload keeps what was said and the choices in the list', () => {
+    let game = type(reach('conflict'), 'git merge new-slogan');
+    expect(load(save(game)).said).toEqual(game.said);
+    game = hint(reach('squash'));
+    expect(load(save(game)).said).toEqual(game.said);
+    game = type(game, 'git rebase -i HEAD~3');
+    const [first = '', second = ''] = game.repo.list?.commits ?? [];
+    expect(flip(game, first)).toBe(game);
+    game = flip(game, second);
+    expect(load(save(game)).joins).toEqual([second]);
+    expect(flip(game, second).joins).toEqual([]);
+  });
+  test('a save with a broken message, or with commits in a circle, starts fresh', () => {
+    const good = JSON.parse(save(type(reach('conflict'), 'git merge new-slogan'))) as Record<string, unknown> & { repo: { commits: { id: string; parents: string[] }[] } };
+    for (const said of [{ who: 'bob', mood: 'calm', text: 'x' }, { who: 'priya', mood: 'calm', text: 4 }, 'no']) expect(load(JSON.stringify({ ...good, said }))).toEqual(newGame());
+    expect(load(JSON.stringify({ ...good, joins: [3] }))).toEqual(newGame());
+    expect(load(JSON.stringify({ ...good, recent: ['nope'] }))).toEqual(newGame());
+    const commits = good.repo.commits.map((commit, i, all) => (i === 0 ? { ...commit, parents: [all.at(-1)?.id ?? ''] } : commit));
+    expect(load(JSON.stringify({ ...good, repo: { ...good.repo, commits } }))).toEqual(newGame());
+  });
+  test('a game saved while Day 1 had one more practice task goes on with its last task', () => {
+    const { recent: _recent, joins: _joins, ...end } = JSON.parse(save(reach('day-one-end'))) as Record<string, unknown>;
+    expect(load(JSON.stringify({ ...end, step: 14 }))).toMatchObject({ day: 0, step: 13, task: 'day-one-end', screen: 'task' });
+    expect(load(JSON.stringify({ ...end, step: 13, task: 'practice-log', repo: reach('practice-status').repo }))).toMatchObject({ day: 0, step: 13, task: 'day-one-end', screen: 'task', repo: reach('day-one-end').repo });
+  });
+  test('looking at the wrong thing does not count, and costs nothing', () => {
+    for (const [id, wrong, right] of [['blame', 'git blame homepage.html', 'git blame fern.html'], ['show', 'git show HEAD~1', 'git show HEAD'], ['diff-staged', 'git diff --staged homepage.html', 'git diff --cached shop.html']] as const) {
+      const game = type(reach(id), wrong);
+      expect(game, wrong).toMatchObject({ screen: 'task', patience: PATIENCE, said: { text: "That's the right command, but it showed something else. Look at the goal again." } });
+      expect(type(game, right).screen, right).toBe('solved');
+    }
+  });
+  test('longer ways that are right cost no coffee', () => {
+    const soft = reach('practice-reset-soft', startDay({ ...newGame(), skills: { 'reset-soft': { shaky: 3, alone: 0 } } }, 3));
+    expect(lines(soft, 'git reset --soft HEAD~1', 'git reset --soft HEAD~1')).toMatchObject({ screen: 'solved', patience: PATIENCE });
+    expect(lines(soft, 'git reset HEAD~2', 'git add .')).toMatchObject({ screen: 'solved', patience: PATIENCE });
+    const squash = reach('practice-squash', startDay({ ...newGame(), skills: { ...reach('rebase').skills, squash: { shaky: 3, alone: 0 } } }, 5));
+    expect(lines(squash, 'git reset --soft HEAD~1', 'git commit --amend -m "Add page"')).toMatchObject({ screen: 'solved', patience: PATIENCE });
+    expect(lines(squash, 'git reset --soft HEAD~2', 'git commit -m "Add page"')).toMatchObject({ screen: 'solved', patience: PATIENCE });
+  });
+  test('a branch on top of main has to keep what is on main', () => {
+    const game = lines(reach('rebase'), 'git reset --soft main', 'git commit -m "Mine"');
+    expect(game.screen).toBe('task');
+    expect(lines(reach('rebase'), 'git rebase main').screen).toBe('solved');
+  });
+  test('throwing away a pushed commit instead of undoing it puts the files back', () => {
+    const start = reach('practice-revert', startDay({ ...newGame(), skills: { revert: { shaky: 3, alone: 0 } } }, 3));
+    // On Day 7 the player knows how.
+    const game = lines({ ...start, day: 6 }, 'git reset --hard HEAD~1', 'git push --force-with-lease');
+    expect(game).toMatchObject({ screen: 'task', repo: start.repo, said: { text: expect.stringContaining('I put the files back') as string } });
+    expect(hint(hint(game)).said?.fix).toBe('git revert --no-edit HEAD');
+  });
+  test('where Priya names the next step, its button comes first', () => {
+    const game = keep(type(reach('conflict'), 'git merge new-slogan'), { file: 'slogan.txt', keep: 'theirs' });
+    expect(game.said?.text).toContain('`git add`');
+    expect(offered(game)[0]).toBe('add');
   });
 });

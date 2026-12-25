@@ -12,21 +12,18 @@
 </script>
 
 <section aria-label="Team chat">
-  {#key shown.text}
-    <div class="face"><Face who={shown.who} mood={shown.mood} /></div>
-    <div class="bubble">
+  {#key shown.text}<div class="face"><Face who={shown.who} mood={shown.mood} /></div>{/key}
+  <!-- This part never goes away. Screen readers only read out what changes inside of something that was there before. -->
+  <div class="live" aria-live="polite">
+    {#key shown.text}<div class="bubble">
       <p class="who"><b>{NAMES[shown.who]}</b> <span>{JOBS[shown.who]}</span></p>
-      <p aria-live="polite">
+      <p>
         <Rich text={shown.text} /> 
         {#if shown.fix}<button type="button" class="fix" onclick={() => onfix(shown.fix ?? '')}><span class="hidden">Use </span><code>{shown.fix}</code></button>{/if}
       </p>
-    </div>
-  {/key}
-  {#if lesson}
-    <p class="goal learned" aria-live="polite"><b>You learned</b> <span><Rich text={lesson} /></span></p>
-  {:else}
-    <p class="goal"><b>Goal</b> <span><Rich text={goal} /></span></p>
-  {/if}
+    </div>{/key}
+  </div>
+  <p class={['goal', { learned: lesson !== null }]} aria-live="polite"><b>{lesson === null ? 'Goal' : 'You learned'}</b> <span><Rich text={lesson ?? goal} /></span></p>
 </section>
 
 <style>
@@ -39,6 +36,9 @@
   .face {
     display: grid;
     animation: hello 260ms ease-out;
+  }
+  .live {
+    min-width: 0;
   }
   .bubble {
     min-height: 92px;

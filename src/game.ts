@@ -1,9 +1,9 @@
 import { NOT_HERE, closeList, commitById, folderChanges, get, historyOf, lastCommit, refuse, run, split, stagedChanges } from './git/index';
-import type { Repo, Result } from './git/index';
+import type { Commit, Repo, Result } from './git/index';
 import { isAct, perform } from './github/site';
 import type { Act } from './github/site';
 import { keepLine, keyOf, wayTo } from './plan';
-import { DAYS, FIRST_HINT, LAUNCH, PRACTICE, SKILLS, begin, clicksOf, isList, isTaskId, isTyped, namesFor, skillIn, taskFor } from './tasks';
+import { DAYS, FIRST_HINT, LAUNCH, PRACTICE, SKILLS, WORDS, begin, clicksOf, isList, isTaskId, isTyped, namesFor, skillIn, taskFor } from './tasks';
 import type { Day, Keep, List, Mood, Skill, Step, Task, TaskId, Who } from './tasks';
 
 // The whole game as plain data and pure functions. The screen only shows it and passes on what the player types.
@@ -43,6 +43,10 @@ export interface Game {
   /** Commands of this task that needed the answer or cost patience. */
   readonly stumbled: readonly Skill[];
   readonly skills: Readonly<Partial<Record<Skill, Known>>>;
+  /** The last practice tasks, so the same one doesn't come back right away. */
+  readonly recent: readonly TaskId[];
+  /** The commits marked `squash` in the list that's open. */
+  readonly joins: readonly string[];
   readonly said: Bubble | null;
   readonly shown: Shown | null;
   /** Goes up with every command, so the screen knows when to move. */
@@ -80,16 +84,26 @@ export function offered(game: Game): readonly Skill[] {
   const needed = new Set<Skill>([...taskOf(game).uses, ...(next ? [next] : [])].filter(isTyped));
   const newest: readonly Skill[] = [...known(game)].reverse().filter(isTyped);
   const extra = newest.filter((skill) => !needed.has(skill)).slice(0, Math.max(0, WORDS_AT_ONCE - needed.size));
-  return SKILLS.filter((skill) => needed.has(skill) || extra.includes(skill)).reverse();
+  const words = SKILLS.filter((skill) => needed.has(skill) || extra.includes(skill)).reverse();
+  // Where Priya names the next step anyway, its button comes first. On a phone the others can be out of sight.
+  return next && words.includes(next) && taskOf(game).guide ? [next, ...words.filter((skill) => skill !== next)] : words;
 }
 
-/** Shaky commands first, then ones that were never used without being shown. Today's go before older ones. */
+const REST = 2;
+const SHAKY = 1;
+/** Shaky commands first, then ones that were never used without being shown. Today's go before older ones.
+ *  Being shaky counts once, however often it happened, or one hard command would push out all the new ones. */
 function pickPractice(game: Game): TaskId {
   const [met, today] = [known(game), taughtToday(game)];
   const usesOf = (id: TaskId): readonly Skill[] => taskFor(id, namesFor(0)).uses;
   const score = (id: TaskId): number =>
-    usesOf(id).reduce((sum, skill) => sum + knownOf(game, skill).shaky * 3 + (knownOf(game, skill).alone === 0 ? 1 : 0) + (today.includes(skill) ? 0.4 : 0), 0);
-  const open = PRACTICE.filter((id) => usesOf(id).every((skill) => met.includes(skill)));
+    usesOf(id).reduce((sum, skill) => sum + (knownOf(game, skill).alone === 0 ? 1 : 0) + (today.includes(skill) ? 0.4 : 0), 0) + (usesOf(id).some((skill) => knownOf(game, skill).shaky > 0) ? SHAKY : 0);
+  const fitting = PRACTICE.filter((id) => usesOf(id).every((skill) => met.includes(skill)));
+  const rested = fitting.filter((id) => !game.recent.includes(id));
+  // After an old command, one from today has its turn.
+  const isNew = (id: TaskId | undefined): boolean => id !== undefined && usesOf(id).some((skill) => today.includes(skill));
+  const turn = isNew(game.recent[0]) ? rested : rested.filter(isNew);
+  const open = [turn, rested, fitting].find((ids) => ids.length > 0) ?? [];
   return open.reduce((best, id) => (score(id) > score(best) ? id : best), open[0] ?? 'practice-init');
 }
 
@@ -98,12 +112,13 @@ function enter(game: Game, step: number): Game {
   if (kind === undefined) return { ...game, screen: 'day-done', said: null, shown: null };
   const placed: Game = { ...game, step };
   const task = kind === 'practice' ? pickPractice(placed) : kind;
-  const next: Game = { ...placed, screen: 'task', task, hints: 0, stumbled: [], said: null, shown: null };
+  const recent = kind === 'practice' ? [task, ...game.recent].slice(0, REST) : game.recent;
+  const next: Game = { ...placed, screen: 'task', task, recent, joins: [], hints: 0, stumbled: [], said: null, shown: null };
   return { ...next, repo: begin(taskOf(next).start) };
 }
 
 export function newGame(): Game {
-  const game: Game = { version: 1, screen: 'intro', day: 0, turn: 0, step: 0, task: 'init', repo: begin([]), patience: PATIENCE, hints: 0, stumbled: [], skills: {}, said: null, shown: null, beat: 0 };
+  const game: Game = { version: 1, screen: 'intro', day: 0, turn: 0, step: 0, task: 'init', repo: begin([]), patience: PATIENCE, hints: 0, stumbled: [], skills: {}, recent: [], joins: [], said: null, shown: null, beat: 0 };
   return { ...enter(game, 0), screen: 'intro' };
 }
 
@@ -150,12 +165,18 @@ export function keep(game: Game, choice: Keep): Game {
   return guided({ ...game, repo: keepLine(game.repo, choice), hints: 0, said: null }, taskOf(game));
 }
 
+/** Changes the word in front of a commit in the list, from `pick` to `squash` and back. */
+export function flip(game: Game, id: string): Game {
+  if (game.screen !== 'task' || !game.repo.list?.commits.slice(1).includes(id)) return game;
+  return { ...game, joins: game.joins.includes(id) ? game.joins.filter((one) => one !== id) : [...game.joins, id] };
+}
+
 /** Saves and closes the list of commits in the editor. This is free too, like every tap. */
 export function edit(game: Game, { list }: List): Game {
   if (game.screen !== 'task' || !game.repo.list) return game;
   const task = taskOf(game);
   const { repo, output, kind, help } = closeList(game.repo, list);
-  const next: Game = { ...game, repo, beat: game.beat + 1, hints: 0, said: null, shown: { line: game.shown?.line ?? 'git rebase -i', output, kind, command: 'rebase' } };
+  const next: Game = { ...game, repo, beat: game.beat + 1, hints: 0, joins: [], said: null, shown: { line: game.shown?.line ?? 'git rebase -i', output, kind, command: 'rebase' } };
   if (help) return { ...next, said: priya('calm', help.say) };
   if (task.done(repo, null)) return solve(next, task);
   if (wayTo(task, repo) === null) return { ...next, repo: begin(task.start), said: priya('calm', "That isn't what we need. I put the commits back, so try again.") };
@@ -233,16 +254,23 @@ function tooEarly(day: number, line: string): boolean {
   return words[0] === 'git' && LATER.some(([look, from]) => day < from && look.test(typed));
 }
 
+/** The words after `git` that the player has met. Nothing else is suggested after a typo. */
+function wordsKnown(game: Game): readonly string[] {
+  const met = [...new Set([...known(game), ...taskOf(game).uses].filter(isTyped).map((skill) => WORDS[skill].split(' ')[1] ?? ''))];
+  return met.includes('switch') ? [...met, 'branch'] : met;
+}
+
 export function type(game: Game, line: string): Game {
   if (game.screen !== 'task' || line.trim() === '') return game;
   const task = taskOf(game);
   const before = game.repo;
-  const result = tooEarly(game.day, line) && before.started ? refuse(before, null, [], NOT_HERE) : run(before, line);
+  const result = tooEarly(game.day, line) && before.started ? refuse(before, null, [], NOT_HERE) : run(before, line, wordsKnown(game));
   const { repo, command, kind, output, help } = result;
   const shown: Shown = { line: line.trim(), output, kind, command };
-  const base: Game = { ...game, repo, shown, beat: game.beat + 1, said: null };
+  const base: Game = { ...game, repo, shown, beat: game.beat + 1, joins: [], said: null };
   if (help) return { ...base, said: priya('calm', help.say, help.fix) };
-  if (kind !== 'refused' && task.done(repo, command)) return solve(base, task);
+  if (kind !== 'refused' && task.done(repo, command, output)) return solve(base, task);
+  if (task.look !== undefined && command === task.look) return { ...base, said: priya('calm', "That's the right command, but it showed something else. Look at the goal again.") };
   if (kind !== 'done') return base;
 
   const [was, now] = [wayTo(task, before), wayTo(task, repo)];
@@ -307,7 +335,19 @@ function isLater({ tags, stash, reflog, list, bisect, loose, found }: Record<str
   return bisect === null || (isRecord(bisect) && maybe(bisect['bad']) && texts(bisect['good']));
 }
 
-const areCommits = (value: readonly unknown[]): boolean => value.every((commit) => isRecord(commit) && isText(commit['files']) && Array.isArray(commit['parents']) && ['id', 'message', 'date', 'branch'].every((key) => typeof commit[key] === 'string'));
+const areCommits = (value: readonly unknown[]): boolean => areWhole(value) && noLoop(value as readonly Commit[]);
+const areWhole = (value: readonly unknown[]): boolean => value.every((commit) => isRecord(commit) && isText(commit['files']) && Array.isArray(commit['parents']) && commit['parents'].every((id) => typeof id === 'string') && ['id', 'message', 'date', 'branch'].every((key) => typeof commit[key] === 'string'));
+
+/** A commit that comes before itself would keep the game busy for ever. */
+function noLoop(commits: readonly Commit[]): boolean {
+  let left = commits;
+  for (;;) {
+    const open = new Set(left.map(({ id }) => id));
+    const next = left.filter(({ parents }) => parents.some((id) => open.has(id)));
+    if (next.length === left.length) return left.length === 0;
+    left = next;
+  }
+}
 
 function isOnline(value: unknown): boolean {
   if (!isRecord(value)) return false;
@@ -315,7 +355,10 @@ function isOnline(value: unknown): boolean {
   return Object.values(value).every((site) => isRecord(site) && typeof site['name'] === 'string' && isText(site['branches']) && Array.isArray(site['commits']) && areCommits(site['commits']) && numbered(site['issues']) && numbered(site['pulls']));
 }
 
-export const save = (game: Game): string => JSON.stringify({ ...game, said: null, shown: null });
+export const save = (game: Game): string => JSON.stringify({ ...game, shown: null });
+
+const isBubble = (value: unknown): boolean =>
+  value === null || (isRecord(value) && ['maya', 'leo', 'priya', 'sam'].includes(value['who'] as string) && ['calm', 'happy', 'worried'].includes(value['mood'] as string) && typeof value['text'] === 'string' && ['string', 'undefined'].includes(typeof value['fix']));
 
 /** The first version of the game ended after task 5. Whoever finished it goes on with task 6. */
 function older(value: unknown): unknown {
@@ -323,6 +366,11 @@ function older(value: unknown): unknown {
   if (isRecord(value) && isRecord(value['repo']) && value['repo']['online'] === undefined) return older({ ...value, repo: { ...value['repo'], origin: null, tracking: {}, upstream: [], online: {} } });
   // Before Day 4 there was nothing to put aside, tag or search.
   if (isRecord(value) && isRecord(value['repo']) && value['repo']['reflog'] === undefined) return older({ ...value, repo: { ...value['repo'], tags: {}, stash: [], reflog: [], list: null, bisect: null, loose: null, found: null } });
+  // These were not remembered at first.
+  if (isRecord(value) && value['day'] !== undefined && value['recent'] === undefined) return older({ ...value, recent: [], joins: [], said: null });
+  // Day 1 had one more practice task, just before its last task.
+  if (isRecord(value) && value['day'] === 0 && value['task'] === 'day-one-end' && value['step'] === 14) return { ...value, step: 13 };
+  if (isRecord(value) && value['day'] === 0 && value['step'] === 13 && value['task'] !== 'day-one-end' && isCount(value['turn'], 1e6)) return { ...enter(value as unknown as Game, 13), screen: value['screen'] === 'sent-home' ? 'sent-home' : 'task' };
   if (!isRecord(value) || value['day'] !== undefined || value['version'] !== 1) return value;
   if (value['screen'] !== 'finished' || !isRecord(value['skills']) || !isCount(value['turn'], 1e6)) return null;
   return enter({ ...newGame(), turn: value['turn'] as number, skills: value['skills'] as Game['skills'], patience: PATIENCE }, 7);
@@ -337,7 +385,9 @@ export function load(text: string | null): Game {
     if (!['intro', 'day-intro', 'task', 'solved', 'sent-home', 'day-done'].includes(value['screen'] as string)) return newGame();
     if (!Array.isArray(value['stumbled']) || !isRecord(value['skills'])) return newGame();
     if (!Object.values(value['skills']).every((skill) => isRecord(skill) && isCount(skill['shaky'], 1e6) && isCount(skill['alone'], 1e6))) return newGame();
-    return { ...(value as unknown as Game), said: null, shown: null, beat: 0 };
+    const list = (name: 'recent' | 'joins'): readonly unknown[] => (Array.isArray(value[name]) ? value[name] : [null]);
+    if (!isBubble(value['said']) || !list('recent').every(isTaskId) || !list('joins').every((id) => typeof id === 'string')) return newGame();
+    return { ...(value as unknown as Game), shown: null, beat: 0 };
   } catch {
     return newGame();
   }

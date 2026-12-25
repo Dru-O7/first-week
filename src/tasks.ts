@@ -4,7 +4,7 @@ import { closes, isAct, tip, urlOf } from './github/site';
 import type { Act, Person, Team } from './github/site';
 import { LATER, LATER_IDS } from './later-tasks';
 import type { App } from './later-tasks';
-import { APP, LINKED, NOTE, OFFICE, SHARED, URL, WAITING, at, html, sameOnline, siteOf } from './setup';
+import { APP, LINKED, NOTE, OFFICE, SHARED, URL, WAITING, at, html, sameOnline, showed, siteOf } from './setup';
 export { begin } from './setup';
 
 /** Everything the player learns to do. `git restore` and `git restore --staged` are two different things to learn. */
@@ -105,8 +105,8 @@ export interface Task {
   readonly message: string;
   readonly goal: string;
   readonly start: Setup;
-  /** Looks at the repository, never at the text typed. The "look" tasks ask which command ran instead. */
-  readonly done: (repo: Repo, command: string | null) => boolean;
+  /** Looks at the repository, never at the text typed. The "look" tasks ask which command ran and what it showed instead. */
+  readonly done: (repo: Repo, command: string | null, output?: readonly string[]) => boolean;
   readonly look?: string;
   readonly solution: readonly Step[];
   readonly uses: readonly Skill[];
@@ -327,7 +327,7 @@ const TASKS: Readonly<Record<TaskId, Maker>> = {
     message: at(['I changed one tiny thing on the homepage. Can you tell me what it was?', 'I fixed the homepage, or maybe I did the opposite. What did I change?', 'Something on the homepage is different, and I was the last one near it. What is it?'], turn),
     goal: 'See what changed inside `homepage.html`.',
     start: [{ 'homepage.html': html('homepage') }, 'git init', 'git add .', 'git commit -m "Add homepage"', { 'homepage.html': typo('homepage', turn) }],
-    done: (_repo, command) => command === 'diff',
+    done: showed('diff', 'homepage.html'),
     look: 'diff',
     solution: ['git diff'],
     uses: ['diff'],
@@ -468,7 +468,7 @@ const TASKS: Readonly<Record<TaskId, Maker>> = {
       note: 'Merge slogan',
       guide: (next) => {
         if (typeof next === 'object') return "You both changed the same line, so Git can't choose. Tap the line Maya picked.";
-        if (next.startsWith('git add')) return "Good choice. Now tell Git that it's settled.";
+        if (next.startsWith('git add')) return "Good choice. Now stage the file with `git add`, so Git knows it's settled.";
         return next.startsWith('git commit') ? 'Last step: save the merge.' : 'Now start the merge.';
       },
       reply: "Now that's a slogan! Leo is already printing T-shirts.",
@@ -543,7 +543,7 @@ const TASKS: Readonly<Record<TaskId, Maker>> = {
     message: at([`Somebody touched the ${thing}, and it smells like Sam. What changed?`, `The ${thing} looks different today. Is it art, or is it Sam?`, `One word on the ${thing} hurts my eyes. Which one is new?`], turn),
     goal: `See what changed inside \`${page}\`.`,
     start: [{ [page]: html(thing) }, 'git init', 'git add .', `git commit -m "Add ${thing}"`, { [page]: typo(thing, turn + 1) }],
-    done: (_repo, command) => command === 'diff',
+    done: showed('diff', page),
     look: 'diff',
     solution: ['git diff'],
     uses: ['diff'],
@@ -645,7 +645,7 @@ const TASKS: Readonly<Record<TaskId, Maker>> = {
     teaches: 'remote',
     wanted: [],
     reply: 'They know each other now. Nothing was sent yet, so that comes next.',
-    lesson: '`git remote add origin` tells Git the address of your repository on GitHub.',
+    lesson: '`git remote add origin` tells Git the address on GitHub, and `origin` is its short name.',
   }),
   push: ({ turn }) => ({
     id: 'push',
@@ -914,7 +914,7 @@ export const DAYS: readonly Day[] = [
   {
     name: 'Day 1',
     about: 'Save your work',
-    steps: ['init', 'status', 'practice', 'add', 'commit', 'practice', 'choose', 'diff', 'practice', 'log', 'restore', 'practice', 'unstage', 'practice', 'day-one-end'],
+    steps: ['init', 'status', 'practice', 'add', 'commit', 'practice', 'choose', 'diff', 'practice', 'log', 'restore', 'practice', 'unstage', 'day-one-end'],
     summary: 'You can save your work, look back at it and undo mistakes.',
   },
   {
@@ -922,6 +922,7 @@ export const DAYS: readonly Day[] = [
     about: 'Try things safely',
     steps: ['branch', 'branch-save', 'practice', 'switch', 'merge', 'practice', 'conflict', 'practice', 'day-two-end'],
     summary: 'You can try things on a branch, bring them into `main` and settle a conflict.',
+    intro: 'So far, all your saves are in one line, and Git calls it `main`. Today you start a second line, a branch, where you can try things without breaking the app.',
   },
   {
     name: 'Day 3',

@@ -5,12 +5,16 @@
   const trouble = (output: readonly string[]): readonly string[] => [output.find((line) => /^(error|fatal): /.test(line)) ?? output.at(-1) ?? []].flat();
   const lines = $derived(shown === null ? [] : shown.kind === 'refused' ? trouble(shown.output) : shown.output);
   let panel = $state<HTMLElement>();
-  // A small screen can't hold a whole diff, so it starts at the first line that changed.
+  // A small screen can't hold a whole diff, so it starts at the first line that changed. Of a status, the file names matter.
   $effect(() => {
     void shown;
     const aim = (): void => {
-      const first = panel?.querySelector<HTMLElement>('.plus, .minus');
-      if (panel) panel.scrollTop = first && panel.scrollHeight > panel.clientHeight ? first.offsetTop - panel.offsetTop - 24 : 0;
+      if (!panel) return;
+      const first = panel.querySelector<HTMLElement>('.plus, .minus');
+      const names = [...panel.querySelectorAll<HTMLElement>('.name')];
+      const from = (names[0]?.offsetTop ?? 0) - panel.offsetTop - 4;
+      const to = (names.at(-1)?.offsetTop ?? 0) - panel.offsetTop + (names.at(-1)?.offsetHeight ?? 0) - panel.clientHeight + 4;
+      panel.scrollTop = panel.scrollHeight <= panel.clientHeight ? 0 : first ? first.offsetTop - panel.offsetTop - 24 : Math.min(from, to);
     };
     aim();
     // Once more, when the box has its final size.
@@ -20,6 +24,7 @@
   const toneOf = (line: string): string => {
     if (line === '') return 'gap';
     if (shown?.kind === 'refused' || line.startsWith('CONFLICT')) return 'bad';
+    if (shown?.command === 'status') return line.startsWith('\t') ? 'name' : line.startsWith('  (') ? 'tip' : '';
     if (!['diff', 'diff-staged', 'show'].includes(shown?.command ?? '') || /^(\+\+\+|---) /.test(line)) return '';
     return line.startsWith('+') ? 'plus' : line.startsWith('-') ? 'minus' : '';
   };
@@ -119,17 +124,22 @@
     }
     .output {
       min-height: 0;
-      height: 58px;
+      max-height: none;
       padding: 4px 10px;
       font-size: 13px;
       line-height: 1.35;
     }
     .solved {
-      height: auto;
       max-height: 132px;
     }
     .short {
       max-height: 94px;
+    }
+    /* Advice for people who type. One line of it is enough here. */
+    .tip {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: pre;
     }
     .plain {
       font-size: 15px;

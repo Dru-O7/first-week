@@ -2,8 +2,8 @@
 
 export interface Typed {
   readonly words: readonly string[];
-  /** True when a quote was opened and never closed. */
-  readonly open: boolean;
+  /** The quote that was opened and never closed, if there is one. */
+  readonly open: string | null;
 }
 
 /** Phones like to turn quotes and dashes into prettier ones. */
@@ -28,8 +28,11 @@ export function split(line: string): Typed {
     }
   }
   if (word !== null) words.push(word);
-  return { words, open: quote !== null };
+  return { words, open: quote };
 }
+
+/** Puts words back into one line, with quotes where they were needed. */
+export const joined = (words: readonly string[]): string => words.map((word, i) => (word === '' || /\s/.test(word) || words[i - 1] === '-m' ? `"${word}"` : word)).join(' ');
 
 /** How many letters have to change to turn one word into the other. */
 function distance(a: string, b: string): number {

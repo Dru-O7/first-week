@@ -66,7 +66,7 @@
       <li class={{ beside }} style:height="{height}px" in:fade={{ duration: time(300), delay: time(260) }}>
         <span class="message" title={titleOf(commit)}>{titleOf(commit)}</span>{#if marks[commit.id]}<span class="hidden">{marks[commit.id]}</span>{/if}
         {#if here}<span class={{ labels: !beside }}><b class="branch on">{head}</b> <span class={{ hidden: beside }}>you are here</span></span>{/if}
-        {#if names.length > 0}<span class={{ labels: !beside }}>{#each names as { name, kind } (name)}<b class={['branch', kind]}>{name}</b>{' '}{/each}</span>{/if}
+        {#if names.length > 0}<span class={{ labels: !beside }}>{#each names as { name, kind } (`${kind} ${name}`)}<b class={['branch', kind]}>{name}</b>{' '}{/each}</span>{/if}
       </li>
     {/each}
   </ol>

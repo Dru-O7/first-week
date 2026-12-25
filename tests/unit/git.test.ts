@@ -65,6 +65,13 @@ describe('typing', () => {
     ['git commit -m "a"', ready, 'Nothing is staged yet. Use `git add` first.', undefined],
     ['git worktree', ready, "That's a real Git command, but you don't need it here.", undefined],
     ['git __proto__', ready, "Git doesn't know that word.", undefined],
+    ['GIT INIT', start, 'Every command here starts with `git`.', 'git init'],
+    ['gti comit -m "one"', ready, 'Every command here starts with `git`.', 'git commit -m "one"'],
+    ["git commit -m 'Add", ready, 'The message needs a quote at the end too.', "git commit -m 'Add'"],
+    ['git checkout -b new', ready, 'Real Git knows that one too. This game only takes the newer `git switch -c`.', undefined],
+    ['git add -A', ready, 'Real Git knows that one too. This game only takes `git add .`.', undefined],
+    ['git commit -am "x"', ready, 'Real Git knows that one too. This game only takes `git add` first, and then `git commit -m`.', undefined],
+    ['git add *.html', ready, 'Real Git understands the star, but here you type the whole file name.', undefined],
     ['git add __proto__', ready, "There's no file called `__proto__` here.", undefined],
   ])('%s gets one sentence and a fix', (line, repo, say, fix) => {
     const result = run(repo, line);
@@ -76,4 +83,18 @@ describe('typing', () => {
     const { repo } = run(run(ready, 'git add login.html').repo, 'git commit -m \u201cAdd login page\u201d');
     expect(repo.commits.map(({ message }) => message)).toEqual(['Add login page']);
   });
+});
+
+test('what real Git would do is never answered with an error that Git does not give', () => {
+  const setup = [{ 'a.html': 'one\n' }, 'git init -b main', 'git add ./a.html', 'git commit -m "Add a"', { 'a.html': 'two\n' }, 'git add -- a.html', 'git commit -m "Change a"', 'git tag v1', 'git switch -c side', { 'a.html': 'three\n' }] as const;
+  const repo = setup.reduce((now, step) => (typeof step === 'string' ? run(now, step).repo : write(now, step)), emptyFolder);
+  expect(repo.commits).toHaveLength(2);
+  for (const line of ['git add *', 'git diff HEAD', 'git diff main..side', 'git diff *.html', 'git restore *.html', 'git commit -m "a" -m "b"', 'git switch v1', 'git switch HEAD~1', 'git merge HEAD~1', 'git merge v1', 'git show HEAD:a.html', 'git show a.html', 'git push origin HEAD', 'git tag a+b', 'git branch _x', 'git blame *.html']) {
+    const { kind, output, help } = run(repo, line);
+    expect({ line, kind, output }).toEqual({ line, kind: 'refused', output: [] });
+    expect(help?.say, line).not.toBe('');
+  }
+});
+test('git init -b main, and names after dashes and dots, work as in real Git', () => {
+  both([{ 'a.html': 'one\n', 'b.txt': 'x\n' }, 'git init -b main', 'git init -b main', 'git add ./a.html', 'git commit -m "Add a"', 'git tag', 'git branch .x', 'git tag .x', { 'a.html': 'two\n' }, 'git diff -- a.html', 'git diff ./a.html', 'git commit -m Add foo bar', 'git restore -- ./a.html', 'git status']);
 });

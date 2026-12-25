@@ -70,6 +70,7 @@ export const push: Runner = (repo, typed) => {
   const name = branch ?? head;
   const mine = tipOf(repo, name);
   if (!mine) {
+    if (name === 'HEAD') return beyond(repo, 'push', 'Real Git knows that too, but here you say the name of the branch.');
     if (Object.hasOwn(repo.tags, name)) return beyond(repo, 'push', NOT_HERE.say);
     const near = name === head ? { say: "There's nothing to send yet. Make a commit first." } : { say: `There's no branch called \`${name}\` here.`, fix: `git push -u origin ${head}` };
     return refuse(repo, 'push', [`error: src refspec ${name} does not match any`, `error: failed to push some refs to '${origin ?? 'origin'}'`], near);

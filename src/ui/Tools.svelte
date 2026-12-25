@@ -48,7 +48,7 @@
     }
     button {
       justify-content: center;
-      width: 32px;
+      width: 40px;
       margin: -5px 0 -19px;
       padding: 0 0 16px;
       border: 0;

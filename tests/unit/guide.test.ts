@@ -29,7 +29,7 @@ class Lab {
     const day = `2026-01-0${Math.max(1, this.#day)} 09:00 +0000`;
     const settings = { 'init.defaultBranch': 'main', [`url.${this.#server}/.insteadOf`]: 'https://github.com/you/' };
     const env: NodeJS.ProcessEnv = { PATH: process.env['PATH'], HOME: this.#root, LC_ALL: 'C', TZ: 'UTC', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_EDITOR: 'true', GIT_AUTHOR_NAME: who, GIT_COMMITTER_NAME: who, GIT_AUTHOR_EMAIL: 'x@example.com', GIT_COMMITTER_EMAIL: 'x@example.com', GIT_AUTHOR_DATE: day, GIT_COMMITTER_DATE: day, GIT_CONFIG_COUNT: String(Object.keys(settings).length), ...more };
-    for (const [i, [key, value]] of Object.entries(settings).entries()) Object.assign(env, { [`GIT_CONFIG_KEY_${i}`]: key, [`GIT_CONFIG_VALUE_${i}`]: value });
+    for (const [i, [key, value]] of Object.entries(settings).entries()) Object.assign(env, { [`GIT_CONFIG_KEY_${i}`]: key, [`GIT_CONFIG_VALUE_${i}`]: more[`GIT_CONFIG_VALUE_${i}`] ?? value });
     const { status, stdout, stderr } = spawnSync('git', split(line).words.slice(1), { cwd, env, encoding: 'utf8' });
     return { ok: status === 0, out: (stdout + stderr).replaceAll(`${this.#server}/`, 'https://github.com/you/') };
   }
@@ -219,7 +219,8 @@ const TRIES: Readonly<Record<string, Try>> = {
       }
     },
   },
-  init: { start: (lab) => lab.write('page.html', PAGE[0]) },
+  // Also on a computer where the first branch would get another name.
+  init: { start: (lab) => lab.write('page.html', PAGE[0]), more: { GIT_CONFIG_VALUE_0: 'master' }, then: (lab) => expect(lab.must('git symbolic-ref --short HEAD')).toBe('main\n') },
   clone: { start: (lab) => { lab.shared('AB'); rmSync(lab.me, { recursive: true }); mkdirSync(lab.me); }, line: () => `git clone ${ADDRESS} .` },
   status: { start: (lab) => { lab.story(); lab.write('page.html', PAGE[0] + PAGE[2]); lab.write('new.html', 'n\n'); } },
   add: { start: (lab) => { lab.page(); lab.write('new.html', 'n\n'); } },
@@ -253,7 +254,23 @@ const TRIES: Readonly<Record<string, Try>> = {
   remote: { start: (lab) => { lab.start('AB'); lab.hub(); }, line: () => `git remote add origin ${ADDRESS}` },
   'push-first': { start: (lab) => { lab.start('AB'); lab.hub(); lab.must(`git remote add origin ${ADDRESS}`); } },
   push: { start: (lab) => { lab.shared('AB'); lab.dots('C'); } },
-  pull: { start: (lab) => { lab.shared('AB'); lab.mate('C'); } },
+  pull: {
+    start: (lab) => { lab.shared('AB'); lab.mate('C'); },
+    then: (_, { also = [] }) => {
+      // When both sides have something new, the plain one stops and the other one works.
+      const other = new Lab();
+      try {
+        other.shared('AB');
+        other.mate('C');
+        other.dots('D');
+        expect(other.git('git pull')).toMatchObject({ ok: false, out: expect.stringContaining('Need to specify how to reconcile divergent branches') as string });
+        other.must(also[0]?.line ?? '');
+        expect([other.has('C.txt'), other.has('D.txt')]).toEqual([true, true]);
+      } finally {
+        other.remove();
+      }
+    },
+  },
   amend: { start: (lab) => lab.start('ABC'), alias: { "C'": 'Better note' } },
   revert: { start: (lab) => lab.start('ABC'), alias: { R: 'Revert "C"' } },
   'reset-soft': { start: (lab) => lab.start('ABC') },
@@ -270,10 +287,10 @@ const TRIES: Readonly<Record<string, Try>> = {
   squash: { start: (lab) => lab.start('ABC'), alias: { BC: 'B' }, more: { GIT_SEQUENCE_EDITOR: "sed -i.bak '2s/^pick/squash/'" } },
   'cherry-pick': { start: (lab) => lab.fork(), line: (lab) => `git cherry-pick ${lab.id('D')}` },
   force: { start: (lab) => { lab.shared('ABC'); lab.must('git commit --amend -m "Better note"'); }, alias: { "C'": 'Better note' } },
-  'reset-hard': { start: (lab) => { lab.start('ABC'); lab.edit('A.txt'); } },
+  'reset-hard': { start: (lab) => { lab.start('ABC'); lab.edit('A.txt'); }, then: () => { const other = new Lab(); try { other.start('AB'); other.write('new.txt', 'n\n'); other.must('git reset --hard HEAD~1'); expect(other.has('new.txt')).toBe(true); } finally { other.remove(); } } },
   reflog: { start: (lab) => lab.story() },
   rescue: { start: (lab) => { lab.start('ABC'); lab.must('git reset --hard HEAD~1'); }, line: (lab) => `git switch -c rescue ${lab.id('C')}` },
-  'old-file': { start: (lab) => { lab.page(); lab.save('Add text'); } },
+  'old-file': { start: (lab) => { lab.page(); lab.save('Add text'); }, then: (lab, { line }) => { lab.write('page.html', 'unsaved\n'); lab.must(plainLine(line)); expect(lab.read('page.html')).toBe(PAGE[0]); } },
   blame: { start: (lab) => lab.story() },
   detach: { start: (lab) => lab.start('ABC'), line: (lab) => `git switch --detach ${lab.id('B')}` },
   bisect: {

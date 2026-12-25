@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { tick } from 'svelte';
-  import { click, dayOf, daysDone, edit, hint, isLastDay, isLaunchDay, keep, learned, load, newGame, nextStep, nextTask, offered, openDay, restartDay, save, skipTo, startDay, taskOf, type as typeLine } from '../game';
+  import { tick, untrack } from 'svelte';
+  import { click, dayOf, daysDone, edit, flip, hint, isLastDay, isLaunchDay, keep, learned, load, nextStep, nextTask, offered, openDay, restartDay, save, skipTo, startDay, taskOf, type as typeLine } from '../game';
   import type { Game } from '../game';
   import { isAct } from '../github/site';
   import type { Act } from '../github/site';
@@ -13,6 +13,7 @@
   import Checklist from './Checklist.svelte';
   import CommandBar from './CommandBar.svelte';
   import Cups from './Cups.svelte';
+  import Days from './Days.svelte';
   import Editor from './Editor.svelte';
   import Face from './Face.svelte';
   import Launch from './Launch.svelte';
@@ -41,7 +42,7 @@
 
   let game = $state.raw(load(read(KEY)));
   let settings = $state.raw<Settings>(loadSettings(read(SETTINGS)));
-  let open = $state<'sheet' | 'checklist' | null>(null);
+  let open = $state<'sheet' | 'checklist' | 'days' | null>(null);
   /** Stays the same when the player starts over, so the cheat sheet and the checklist stay within reach. */
   const days = $derived(Math.max(settings.days, daysDone(game)));
   const launched = $derived(days > LAUNCH);
@@ -52,7 +53,39 @@
   const solved = $derived(game.screen === 'solved');
   /** The GitHub page opens on Day 3, in place of the boxes. */
   const github = $derived(game.day >= 2);
-  let onPage = $state(false);
+  const playing = $derived(game.screen === 'task' || solved);
+  const here = $derived(`${game.day}-${game.turn}-${game.step}`);
+  const inHistory = (): boolean => (history.state as { page?: boolean } | null)?.page === true;
+  let onPage = $state(untrack(() => inHistory() && github && playing));
+  /** The task the page was opened in. It stays there out of sight, so a form that's half filled in is still there later. */
+  let opened = $state(untrack(() => (onPage ? here : '')));
+  if (inHistory() && !untrack(() => onPage)) history.replaceState(null, '');
+
+  // The browser's Back button closes the page, like a page of its own.
+  let leaving = false;
+  function openPage(): void {
+    opened = here;
+    onPage = true;
+    if (!inHistory()) history.pushState({ page: true }, '');
+  }
+  function closePage(): void {
+    if (!onPage) return;
+    onPage = false;
+    if (!inHistory()) return;
+    leaving = true;
+    history.back();
+  }
+  function onpopstate(): void {
+    if (leaving) {
+      leaving = false;
+      if (onPage) history.pushState({ page: true }, '');
+    } else if (inHistory()) {
+      if (github && playing) [opened, onPage] = [here, true];
+    } else if (onPage) {
+      onPage = false;
+      void toCommand((to) => to.wake());
+    }
+  }
   const nextClick = $derived.by((): Act | null => {
     const next = solved ? null : nextStep(game);
     return next !== null && typeof next === 'object' && isAct(next) ? next : null;
@@ -61,12 +94,30 @@
   const lead = $derived(game.hints === 2 ? nextClick : null);
 
   function change(next: Game): void {
-    if (next.step !== game.step || next.day !== game.day || !['task', 'solved'].includes(next.screen)) onPage = false;
+    if (next.step !== game.step || next.day !== game.day || !['task', 'solved'].includes(next.screen)) closePage();
     const sound = soundFor(game, next);
     if (sound && settings.sound) play(sound);
     game = next;
     write(KEY, save(next));
     if (daysDone(next) > settings.days) set({ days: daysDone(next) });
+  }
+  /** Another tab, or this page after a trip to another one, may hold an older game than the one that's saved. */
+  function follow(): void {
+    const saved = load(read(KEY));
+    if (saved.step !== game.step || saved.day !== game.day || saved.turn !== game.turn || !['task', 'solved'].includes(saved.screen)) closePage();
+    game = saved;
+    settings = loadSettings(read(SETTINGS));
+  }
+  function startAt(next: number): void {
+    open = null;
+    const fresh = { ...game, turn: game.turn + 1 };
+    change(next > game.day ? skipTo(fresh, next) : openDay(fresh, next));
+  }
+  /** On a phone the keyboard covers half the screen. The answer is at the top, so that's where to look now. */
+  function lookUp(): void {
+    if (!matchMedia('(pointer: coarse)').matches || (visualViewport?.height ?? innerHeight) > innerHeight * 0.8) return;
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   }
   function set(some: Partial<Settings>): void {
     settings = { ...settings, ...some };
@@ -84,9 +135,10 @@
   }
   /** Goes back to the computer with something for the command box. */
   async function toCommand(use: (bar: CommandBar) => void): Promise<void> {
-    onPage = false;
+    closePage();
     await tick();
     if (bar) use(bar);
+    else go?.focus({ preventScroll: true });
   }
 
   // The big button gets the focus, so Enter goes on. A short wait keeps one long key press from skipping the reply.
@@ -97,15 +149,19 @@
   });
 </script>
 
+<svelte:window {onpopstate} onstorage={({ key }) => (key === null || key === KEY || key === SETTINGS) && follow()} onpageshow={({ persisted }) => persisted && follow()} />
+
 {#snippet tools()}<Tools sound={settings.sound} onsound={toggleSound} onsheet={() => (open = 'sheet')} />{/snippet}
 
 {#if open === 'sheet'}
-  <CheatSheet skills={learned(game, days)} onclose={() => (open = null)} onlist={launched ? () => (open = 'checklist') : null} />
+  <CheatSheet skills={learned(game, days)} onclose={() => (open = null)} onlist={launched ? () => (open = 'checklist') : null} ondays={game.screen === 'intro' ? null : () => (open = 'days')} />
+{:else if open === 'days'}
+  <Days now={playing ? game.day : null} onpick={startAt} onclose={() => (open = null)} />
 {:else if open === 'checklist'}
   <Checklist ticks={settings.ticks} ontick={(step, done) => set({ ticks: done ? [...settings.ticks, step] : settings.ticks.filter((one) => one !== step) })} onclose={() => (open = null)} />
 {/if}
 
-{#if game.screen === 'task' || solved}
+{#if playing}
   <main class={['desk', { 'on-page': onPage }]}>
     <header>
       <h1>{day.name}<span class="about">: {day.about}</span></h1>
@@ -116,17 +172,18 @@
       {@render tools()}
     </header>
     <Chat from={task.from} mood={solved ? 'happy' : 'calm'} text={solved ? task.reply : task.message} bubble={solved ? null : game.said} goal={task.goal} lesson={solved ? task.lesson : null} onfix={(line) => void toCommand((to) => to.fill(line))} />
-    {#if onPage}
-      <Page repo={game.repo} ideas={task.solution} {lead} {solved} onact={act} onclose={() => (onPage = false)} onhint={() => change(hint(game))} onpaste={(text) => void toCommand((to) => to.paste(text))} />
-    {:else}
-      <Boxes repo={game.repo} app={task.app} day={game.day} looked={game.shown?.command === 'status'} beat={game.beat} beckon={lead !== null} onkeep={(choice) => change(keep(game, choice))} onopen={() => (onPage = true)} onpaste={(text) => bar?.paste(text)} />
-      <Output shown={game.shown} {github} {solved} editing={game.repo.list !== null} onhint={() => change(hint(game))} />
+    {#if opened === here}
+      <Page hidden={!onPage} repo={game.repo} ideas={task.solution} {lead} {solved} onact={act} onclose={() => void toCommand((to) => to.wake())} onhint={() => change(hint(game))} onpaste={(text) => void toCommand((to) => to.paste(text))} />
+    {/if}
+    {#if !onPage}
+      <Boxes repo={game.repo} app={task.app} day={game.day} looked={game.shown?.command === 'status'} beat={game.beat} beckon={lead !== null} onkeep={(choice) => change(keep(game, choice))} onopen={openPage} onpaste={(text) => bar?.paste(text)} />
+      <Output shown={game.shown} {github} {solved} editing={game.repo.list !== null} onhint={() => { change(hint(game)); lookUp(); }} />
     {/if}
     {#if solved}
       <div class="next"><button type="button" class="main" bind:this={go} onclick={() => change(nextTask(game))}>{game.step + 1 < day.steps.length ? 'Next task' : isLaunchDay(game) ? 'Launch the app' : 'Finish'}</button></div>
     {:else}
-      {#key `${game.day}-${game.turn}-${game.step}`}
-        <div hidden={onPage}>{#if game.repo.list}<Editor repo={game.repo} onclose={(list) => change(edit(game, { list }))} />{:else}<CommandBar bind:this={bar} repo={game.repo} commands={offered(game)} note={task.note ?? 'Save my work'} branch={task.branch ?? null} tag={task.tag ?? null} onrun={(line) => change(typeLine(game, line))} />{/if}</div>
+      {#key here}
+        <div hidden={onPage}>{#if game.repo.list}<Editor repo={game.repo} joins={game.joins} onflip={(id) => change(flip(game, id))} onclose={(list) => change(edit(game, { list }))} />{:else}<CommandBar bind:this={bar} repo={game.repo} commands={offered(game)} note={task.note ?? 'Save my work'} branch={task.branch ?? null} tag={task.tag ?? null} onrun={(line) => { change(typeLine(game, line)); lookUp(); }} />{/if}</div>
       {/key}
     {/if}
   </main>
@@ -136,7 +193,7 @@
     {#if game.screen === 'intro'}
       <div class="team" aria-hidden="true"><Face who="maya" mood="happy" /><Face who="leo" /><Face who="priya" mood="happy" /><Face who="sam" mood="worried" /></div>
       <h1>First Week</h1>
-      <p>You're the new hire at a tiny startup. Our app reminds people to water their plants.</p>
+      <p>You're the new hire at a startup that reminds people to water their plants. In your first week you learn Git, which keeps every version of your files, and GitHub, where teams share them.</p>
       <button type="button" class="main" bind:this={go} onclick={() => change(startDay(game))}>Start Day 1</button>
       <div class="levels">
         <h2>Already know some Git?</h2>
@@ -160,7 +217,7 @@
       <button type="button" class="main" bind:this={go} onclick={() => (open = 'checklist')}>Now do it for real</button>
       <div class="again">
         <button type="button" onclick={() => change(restartDay(game))}>Play {day.name} again</button>
-        <button type="button" onclick={() => change({ ...restartDay(game, 0), skills: newGame().skills })}>Start over from Day 1</button>
+        <button type="button" onclick={() => (open = 'days')}>Start at another day</button>
       </div>
     {:else if isLaunchDay(game)}
       <Launch />
@@ -170,7 +227,7 @@
       <button type="button" class="on" onclick={() => change(openDay(game, game.day + 1))}>Learn more on Day {game.day + 2}</button>
       <div class="again">
         <button type="button" onclick={() => change(restartDay(game))}>Play {day.name} again</button>
-        <button type="button" onclick={() => change({ ...restartDay(game, 0), skills: newGame().skills })}>Start over from Day 1</button>
+        <button type="button" onclick={() => (open = 'days')}>Start at another day</button>
       </div>
     {:else}
       <Face who="maya" mood="happy" size={110} />
@@ -317,6 +374,21 @@
     .desk {
       gap: 5px;
       padding: 5px 10px;
+    }
+    /* What Git said gets the room that's left. */
+    .desk:not(.on-page) {
+      display: flex;
+      flex-direction: column;
+      height: 100dvh;
+      overflow: clip visible;
+    }
+    .desk:not(.on-page) > :global(*) {
+      flex: none;
+      min-width: 0;
+    }
+    .desk:not(.on-page) > :global(.row) {
+      flex: 0 1 auto;
+      min-height: 58px;
     }
     header {
       gap: 6px;

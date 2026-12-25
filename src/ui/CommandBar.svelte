@@ -10,6 +10,7 @@
 
   let text = $state('');
   let input = $state<HTMLInputElement>();
+  let section = $state<HTMLElement>();
 
   const isAddress = (typed: string): boolean => siteAt(repo.online, typed) !== undefined;
   const others = (): readonly string[] => Object.keys(repo.branches).filter((name) => name !== repo.head);
@@ -106,6 +107,10 @@
   export function fill(line: string): void {
     text = line;
   }
+  /** Takes the focus when the player comes back. On a phone that must not open the keyboard. */
+  export function wake(): void {
+    (matchMedia('(pointer: fine)').matches ? input : section)?.focus({ preventScroll: true });
+  }
   /** Adds an address at the end of what's typed. */
   export function paste(address: string): void {
     if (!text.includes(address)) text = `${text.trim()} ${address}`.trim();
@@ -127,7 +132,7 @@
   });
 </script>
 
-<section aria-label="Command">
+<section aria-label="Command" tabindex="-1" bind:this={section}>
   <form onsubmit={submit}>
     <label><span aria-hidden="true">$</span><span class="hidden">Git command</span><input bind:this={input} bind:value={text} placeholder="git ..." autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" maxlength="200" /></label>
     <button type="submit" class="main">Run</button>
