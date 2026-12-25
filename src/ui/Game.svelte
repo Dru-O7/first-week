@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { LANDING, arrivals, cascadeStep } from '../app/index';
   import type { App, AppView, FileFact, RunView } from '../app/index';
   import Battlefield from './Battlefield.svelte';
   import Camp from './Camp.svelte';
@@ -17,7 +18,7 @@
   import Sprite from './Sprite.svelte';
   import TextView from './TextView.svelte';
   import Trays from './Trays.svelte';
-  import { time } from './ui.svelte';
+  import { finishAnimations, time } from './ui.svelte';
   import { plain, tellFight } from './words';
 
   let { app, view, run }: { app: App; view: AppView; run: RunView } = $props();
@@ -34,12 +35,19 @@
   $effect(() => {
     if (!view.finale) return;
     const { beat } = view;
-    const timer = setTimeout(() => (doneWith = beat), time(1300));
+    const { length } = arrivals(view.events);
+    const timer = setTimeout(() => (doneWith = beat), time(1000 + LANDING + Math.max(0, length - 1) * cascadeStep(length)));
     return () => clearTimeout(timer);
   });
   const skip = (): void => {
     if (view.finale) doneWith = view.beat;
   };
+
+  // Runs before the screen changes, so nothing from the last command is still in motion.
+  $effect.pre(() => {
+    void view.beat;
+    finishAnimations();
+  });
 
   // In Guided, ten quiet seconds bring the ghost text back.
   $effect(() => {
@@ -128,7 +136,7 @@
       {/if}
     </div>
     {#if run.ending && !finale}
-      <Ending ending={run.ending} onagain={() => app.newRun()} />
+      <Ending ending={run.ending} onagain={() => app.newRun()} oncopy={(result) => app.copy(result)} />
     {:else if finale}
       <p class="sr-only">The enemy falls.</p>
     {:else if run.offers.length > 0}
@@ -218,6 +226,7 @@
   }
   .menu {
     min-height: 44px;
+    min-width: 44px;
     padding: 0 12px;
     border: 0;
     background: none;

@@ -125,3 +125,6 @@ export function tagged(line: string): Player {
   for (let i = 0; i < 60 && player.state.phase.kind === 'fight'; i += 1) player.type('git add fire/ && git commit -m blaze').type('git switch main').type('end');
   return line === '' ? player : player.type(line);
 }
+
+/** A few finds that make the King's fight winnable without luck. */
+export const STRONG: readonly DeckFile[] = [{ path: 'fire/meteor', line: 'burn 8' }, { path: 'fire/comet', line: 'burn 7' }, { path: 'fire/lava', line: 'burn 7' }, { path: 'guard/bastion', line: 'block 8' }, { path: 'guard/tower', line: 'block 8' }];

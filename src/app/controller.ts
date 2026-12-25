@@ -3,11 +3,13 @@ import { MAX_LINE, dispatch, preview, quoteWords, startRun, tokenize } from '../
 import type { Action, EnemyId, GameEvent, Mode, RunStart, RunState } from '../game/index';
 import { NEW_PROFILE, SAVE_VERSION, decodeProfile, decodeRun, encodeRun } from './codec';
 import type { Profile, SavedRun } from './codec';
+import { cuesFor } from './cues';
+import { dailySeed, dateOf, startFor } from './daily';
 import { hintFor } from './duck';
 import type { Hint } from './duck';
 import { describeEvents } from './log';
 import type { LogEntry, NewEntry } from './log';
-import { completions, repoOf } from './lookups';
+import { completions, repoOf, stagedIn } from './lookups';
 import type { Completion } from './lookups';
 import type { Ports } from './ports';
 import { fightScene, runView } from './view';
@@ -35,6 +37,9 @@ export interface AppView {
   readonly run: RunView | null;
   readonly saved: { readonly act: number; readonly room: number; readonly hp: number } | null; // a run to go back to
   readonly stars: number; // banked over every run
+  readonly sound: boolean;
+  readonly today: string; // the date of the daily run, in UTC
+  readonly update: boolean; // a newer version is ready
   readonly practice: { readonly enemy: EnemyId; readonly name: string } | null; // an enemy that keeps winning
   readonly log: readonly LogEntry[];
   readonly duck: DuckView;
@@ -76,6 +81,7 @@ export class App {
   #beat = 0;
   #events: readonly GameEvent[] = [];
   #finale: Scene | null = null;
+  #update = false;
   readonly #listeners = new Set<(view: AppView) => void>();
 
   constructor(readonly ports: Ports) {
@@ -98,6 +104,10 @@ export class App {
       this.#publish();
       return;
     }
+    this.ports.updates.watch(() => {
+      this.#update = true;
+      this.#publish();
+    });
     this.#loadProfile();
     this.#loadRun();
     this.#screen = 'title';
@@ -158,6 +168,12 @@ export class App {
     this.#begin({ firstRun: !metSlime, learned, stars, practice: null });
   }
 
+  /** Today's dungeon. It's the same for everyone, whatever they have unlocked. */
+  dailyRun(): void {
+    const { metSlime, learned, stars } = this.#profile;
+    this.#begin({ firstRun: !metSlime, learned, stars, practice: null }, dailySeed(this.ports.clock.now()));
+  }
+
   /** The lessons for an enemy that keeps winning, without the fight. */
   practise(): void {
     const { practice } = this.#view;
@@ -165,10 +181,9 @@ export class App {
     if (practice) this.#begin({ firstRun: false, learned, stars, practice: practice.enemy });
   }
 
-  #begin(start: RunStart): void {
-    const requested = this.ports.seeds.requested();
-    const seed = requested !== null && SEED.test(requested) ? requested : this.ports.seeds.random();
-    const { state, events } = startRun(CONTENT, seed, this.#profile.mode, start);
+  #begin(start: RunStart, wanted: string | null = this.ports.seeds.requested()): void {
+    const seed = wanted !== null && SEED.test(wanted) ? wanted : this.ports.seeds.random();
+    const { state, events } = startRun(CONTENT, seed, this.#profile.mode, startFor(seed, start));
     this.#commands = [];
     this.#log = [];
     this.#notice = null;
@@ -237,6 +252,38 @@ export class App {
     this.#profile = { ...this.#profile, textView };
     this.#saveProfile();
     this.#publish();
+  }
+
+  setSound(sound: boolean): void {
+    this.#profile = { ...this.#profile, sound };
+    this.#saveProfile();
+    this.ports.sound.play(sound ? [{ name: 'stage', at: 0, step: 0 }] : []);
+    this.#publish();
+  }
+
+  /** Switches to the new version. The title screen offers it, so it never interrupts a fight. */
+  applyUpdate(): void {
+    this.ports.updates.apply();
+  }
+
+  /** Everything that outlives a run, as text to paste on another device. */
+  profileText(): string {
+    return JSON.stringify(this.#profile);
+  }
+
+  /** Takes over a pasted profile. Returns false, and changes nothing, when it isn't one. */
+  importProfile(pasted: string): boolean {
+    const profile = decodeProfile(pasted.trim());
+    if (!profile) return false;
+    this.ports.storage.write(PROFILE_BACKUP_KEY, JSON.stringify(this.#profile));
+    this.#profile = profile;
+    this.#saveProfile();
+    this.#publish();
+    return true;
+  }
+
+  copy(text: string): Promise<boolean> {
+    return this.ports.clipboard.copy(text);
   }
 
   complete(input: string): readonly Completion[] {
@@ -342,6 +389,8 @@ export class App {
 
   #apply(state: RunState, events: readonly GameEvent[]): void {
     const won = events.find((event) => event.type === 'won');
+    const before = this.#run ? stagedIn(this.#run) : 0;
+    this.ports.sound.play(this.#profile.sound ? cuesFor(events, stagedIn(state) > before) : []);
     this.#run = state;
     this.#finale = won ? fightScene(state, won.fight) : null;
     this.#events = events;
@@ -401,6 +450,9 @@ export class App {
       run: shown,
       saved: run && this.#canResume() ? { act: run.act + 1, room: run.cleared + 1, hp: run.hp } : null,
       stars: this.#profile.stars,
+      sound: this.#profile.sound,
+      today: dateOf(dailySeed(this.ports.clock.now())) ?? '',
+      update: this.#update,
       practice: this.#practice(),
       log: this.#log,
       duck: this.#duck(),

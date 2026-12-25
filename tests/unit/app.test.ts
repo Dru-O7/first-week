@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, test } from 'vitest';
 import { decodeProfile, decodeRun, encodeRun } from '../../src/app/codec';
 import { App } from '../../src/app/index';
 import type { AppView, Ports, Scene } from '../../src/app/index';
+import { cascadeStep, cuesFor } from '../../src/app/cues';
+import { startFor } from '../../src/app/daily';
 import { hintFor } from '../../src/app/duck';
 import { completions } from '../../src/app/lookups';
 import { runView } from '../../src/app/view';
@@ -16,6 +18,9 @@ const RUN = 'detached-head/run';
 let store: Map<string, string>;
 let copied: string[];
 let full: boolean;
+let played: string[][];
+let offerUpdate: () => void;
+let updated: number;
 
 const ports = (free = true, seed: string | null = 'ABC'): Ports => ({
   storage: {
@@ -30,6 +35,9 @@ const ports = (free = true, seed: string | null = 'ABC'): Ports => ({
   clipboard: { copy: (text) => Promise.resolve(copied.push(text) > 0) },
   lock: { acquire: () => Promise.resolve(free) },
   seeds: { random: () => 'RANDOM', requested: () => seed },
+  sound: { play: (cues) => void played.push(cues.map(({ name }) => name)) },
+  clock: { now: () => new Date('2026-12-25T23:30:00-05:00') }, // already the 26th in UTC
+  updates: { watch: (ready) => void (offerUpdate = ready), apply: () => void (updated += 1) },
 });
 
 async function open(free = true, seed: string | null = 'ABC'): Promise<App> {
@@ -43,6 +51,8 @@ beforeEach(() => {
   store = new Map();
   copied = [];
   full = false;
+  played = [];
+  updated = 0;
 });
 
 describe('the first minute', () => {
@@ -263,6 +273,115 @@ describe('saves', () => {
     let { state } = startRun(CONTENT, report.seed, report.mode, report.start);
     for (const text of report.commands) state = dispatch(CONTENT, state, text === 'undo' ? { type: 'undo' } : { type: 'line', text }).state;
     expect(state).toEqual(decodeRun(store.get(RUN) ?? '')?.state);
+  });
+});
+
+describe('the daily run', () => {
+  const map = (start: Partial<RunStart>): unknown => {
+    const seed = 'DAILY-2026-12-26';
+    const player = new Player(seed, 'guided', startFor(seed, { ...NEW_PLAYER, ...start }));
+    const plans: unknown[] = [];
+    for (let i = 0; i < 1500 && !['dead', 'cleared'].includes(player.state.phase.kind); i += 1) {
+      plans[player.state.act] = player.state.plan;
+      player.type(hintFor(player.state)?.command ?? 'end');
+    }
+    return plans;
+  };
+  test('takes its seed from the date in UTC, and the title says which day it is', async () => {
+    const app = await open(true, null);
+    expect(app.view.today).toBe('2026-12-26');
+    app.dailyRun();
+    expect(app.view.run?.seed).toBe('DAILY-2026-12-26');
+  });
+  test('has the same three acts for a beginner and for someone who knows it all', () => {
+    const beginner = map({});
+    expect(beginner).toHaveLength(3);
+    expect(map({ firstRun: false, learned: Object.keys(CONTENT.puzzles), stars: 40 })).toEqual(beginner);
+  });
+  test('turns up the same files and relics, whatever the player has banked', () => {
+    expect(startFor('DAILY-2026-12-26', { ...NEW_PLAYER, stars: 7 })).toEqual(NEW_PLAYER);
+    expect(startFor('ABC', { ...NEW_PLAYER, stars: 7 }).stars).toBe(7);
+  });
+  test('ends with a result to share, and other runs do not', async () => {
+    const app = await open(true, null);
+    app.dailyRun();
+    for (let i = 0; i < 300 && !app.view.run?.ending; i += 1) app.submit(i === 0 ? 'git add . && git commit -m "first blood"' : app.view.run?.phase === 'fork' ? 'git switch gremlin-nest' : (app.view.run?.puzzle ? (app.view.ghost ?? 'undo') : 'end'));
+    expect(app.view.run?.ending?.result).toBe('Detached HEAD, daily 2026-12-26\nFell in act 1, room 1, to the Typo Gremlin (Guided)\n1 commit, the last one "first blood"');
+    const won = tagged('git tag v1.0').state;
+    expect(runView(won).ending?.result).toBeNull();
+    expect(runView({ ...won, seed: 'DAILY-2026-12-26' }).ending?.result).toContain('Won all 3 acts and tagged it v1.0 (Guided)');
+  });
+});
+
+describe('sound', () => {
+  test('follows what happened', async () => {
+    const app = await open();
+    app.newRun();
+    const after = (line: string): readonly string[] => {
+      app.submit(line);
+      return played.at(-1) ?? [];
+    };
+    expect(after('git add .')).toEqual(['stage']);
+    expect(after('git add .')).toEqual([]);
+    expect(after('git status')).toEqual([]);
+    expect(after('git commit -m strike')).toEqual(['commit', 'hit', 'win']);
+  });
+  test('a merge climbs one step for each commit, lands its hit last, and is over in time', () => {
+    const player = act3('pruner').type('git merge storm');
+    const cues = cuesFor(player.events, false);
+    expect(cues.map(({ name, step }) => `${name} ${step}`)).toEqual(['merge 0', 'merge 1', 'merge 2', 'hit 0']);
+    expect(cues.map(({ at }) => at)).toEqual([0, 90, 180, 480]);
+    for (const count of [2, 10, 11, 40]) expect((count - 1) * cascadeStep(count)).toBeLessThanOrEqual(900);
+  });
+  test('strikes hurt, unless block takes them all', () => {
+    expect(cuesFor(act3('magpie').type('end').events, false).map(({ name }) => name)).toEqual(['hurt']);
+    const walled = act3('magpie', { files: [{ path: 'guard/keep', line: 'block 90' }, { path: 'guard/gate', line: 'block 90' }] });
+    for (let i = 0; i < 9 && walled.s.incoming > 0; i += 1) walled.type('git add guard/ && git commit -m wall').type(walled.s.incoming > 0 ? 'end' : 'git status');
+    expect(cuesFor(walled.type('end').events, false).map(({ name }) => name)).toEqual(['block']);
+    expect(cuesFor(pausedRebase().events, false).map(({ name }) => name)).toEqual(['conflict']);
+  });
+  test('can be muted, and stays that way', async () => {
+    const app = await open();
+    app.setSound(false);
+    app.newRun();
+    app.submit('git add .');
+    expect(played.flat()).toEqual([]);
+    expect((await open()).view.sound).toBe(false);
+  });
+});
+
+describe('moving to another device', () => {
+  test('a copied profile brings the stars, lessons and settings along', async () => {
+    const old = await open();
+    old.setMode('hard');
+    old.setSound(false);
+    const text = old.profileText();
+    store = new Map();
+    const app = await open();
+    expect(app.importProfile(`  ${text}\n`)).toBe(true);
+    expect(app.view).toMatchObject({ mode: 'hard', sound: false });
+    expect((await open()).view.mode).toBe('hard');
+  });
+  test('anything else is refused and changes nothing', async () => {
+    const app = await open();
+    app.setMode('hard');
+    const before = app.profileText();
+    const huge = JSON.stringify({ ...(JSON.parse(before) as object), learned: Array.from({ length: 9000 }, () => 'folder') });
+    expect(huge.length).toBeGreaterThan(64 * 1024);
+    for (const bad of ['', 'hello', '{}', '[]', before.replace('"hard"', '"easy"'), huge]) expect(app.importProfile(bad)).toBe(false);
+    expect(app.profileText()).toBe(before);
+  });
+});
+
+describe('a new version', () => {
+  test('is only offered, and waits to be asked', async () => {
+    const app = await open();
+    expect(app.view.update).toBe(false);
+    offerUpdate();
+    expect(app.view.update).toBe(true);
+    expect(updated).toBe(0);
+    app.applyUpdate();
+    expect(updated).toBe(1);
   });
 });
 

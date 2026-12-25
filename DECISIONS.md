@@ -47,7 +47,7 @@ Choices made where [prd.md](prd.md) leaves something open, and places where the 
 - **Elites drop a relic instead of three files**, since the PRD lists only the relic for them.
 - **Camps add 2 to a file's first number**, so a file with two effects doesn't gain twice as much.
 - **Stars:** fight 1, chest 1, elite 2, incident 2, boss 3. Beating the boss pushes them, because no camp follows it yet.
-- **Six relics and twelve files can turn up from the start.** The rest unlock with banked stars and are different, not stronger.
+- **Six relics and twelve files can turn up from the start.** The rest unlock with banked stars and are different, not stronger. How later relics turn up changed in phase 7, see [Balance](#balance-3).
 - **The `.gitignore` relic uses real ignore rules in the engine**, checked against real Git. Ignored files are also skipped by `git clean` and `git status`, as in Git.
 
 ### Lessons and incidents
@@ -138,7 +138,7 @@ Left out, to keep the engine small:
 
 ### Balance
 
-With the PRD's numbers, the bot that reads enemy moves cleared a whole Standard run in 63% of attempts. The target is 35 to 50%. With these numbers it's 45.5% of 1,000 runs:
+With the PRD's numbers, the bot that reads enemy moves cleared a whole Standard run in 63% of attempts. The target is 35 to 50%. With these numbers it's 44.1% of 1,000 runs:
 
 | Enemy | PRD | Now |
 |---|---|---|
@@ -148,5 +148,47 @@ With the PRD's numbers, the bot that reads enemy moves cleared a whole Standard 
 | Branch Reaper | 85 HP, strikes 18 | 110 HP, strikes 20 |
 | Headless King | 160 HP, strikes 16, 20 and 20 | 200 HP, strikes 24, 28 and 28 |
 
-- **The Spaghetti Beast got weaker** because with the PRD's numbers it ended 33% of the fights against it, and the King only 4%. Now it's 22% and 27%.
-- **There is no whole-run target for Hard or Guided.** The same bot clears all three acts on Hard in 0.6% of runs, and a player who only follows the Duck in Guided does in 99.9%.
+- **The Spaghetti Beast got weaker** because with the PRD's numbers it ended 33% of the fights against it, and the King only 4%. Now it's 26% and 25%.
+- **There is no whole-run target for Hard or Guided.** The same bot clears all three acts on Hard in 0.9% of runs, and a player who only follows the Duck in Guided does in all of them.
+
+## Polish (phase 7)
+
+### Daily run
+
+- **The seed is `DAILY-` and the date in UTC**, which just fits the 16 characters a seed may have.
+- **Banked stars don't count in a daily run.** Everyone draws from the starting files and relics, so the dungeon is the same for all, and it's the pool the balance was tested with.
+- **Lessons and the Slime still depend on the player.** They used to change the maps of Acts 2 and 3 too, because each lesson used up a roll of the map's random numbers. That was a bug and is fixed. A seed from before phase 7 now leads to other maps in Acts 2 and 3.
+- **The result names the mode**, because the three modes are hard to compare without it.
+
+### Balance
+
+- **Later relics turn up beside a starting one, and the player takes one.** With all relics in one pool, each unlock made the most useful starting relics rarer. The bot that reads enemy moves then cleared a whole Standard run in only about 19% of attempts with everything unlocked. Now it's 46%, against 45% for a new player (600 runs each).
+- **That bot always takes the starting relic**, so the number says that unlocks no longer hurt. It doesn't say how strong the later relics are.
+
+### Sound
+
+- **Every sound is a line of numbers for ZzFX**, so there are no sound files.
+- **ZzFX loads after the first key press or tap**, because it opens an audio context as soon as it's imported.
+- **Mute is on the title screen and in the menu.** Each new command cuts off sounds that are still waiting.
+- **The sounds were checked by measuring them** (length, loudness and pitch). Nobody has judged them by ear yet.
+
+### Motion
+
+- **Merged commits land one after another**, 90 ms apart, or closer when there are many, so the whole cascade takes at most about a second.
+- **The next command never waits.** Anything still moving jumps to its end.
+- **With reduced motion**, things fade instead of moving, and nothing waits its turn.
+
+### Offline play and updates
+
+- **The whole game is stored on the first visit.** After that it needs no network.
+- **A new version is offered on the title screen only**, with a button. It never reloads the page in the middle of a run, and the saved run carries over.
+- **`npm audit` lists four moderate warnings**, all in tools that `vite-plugin-pwa` uses while building. Nothing of them ends up in the game. The suggested fix is an older major version of the plugin, so they stay for now.
+
+### Moving progress
+
+- **A profile moves as text to copy and paste.** It holds stars, lessons and settings, not the current run. The profile it replaces is kept as a backup in the browser's storage.
+
+### Accessibility
+
+- **Dotted glossary words inside a sentence are smaller than 44 px.** WCAG makes the same exception for links in text. Everything else that can be tapped is checked in the browser tests.
+- **200% zoom is tested as a window of half the size**, which is what the browser's zoom amounts to.

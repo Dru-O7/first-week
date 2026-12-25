@@ -1,9 +1,11 @@
 <script lang="ts">
   import { MODE_LIST, type App, type AppView } from '../app/index';
   import CommandBar from './CommandBar.svelte';
+  import Progress from './Progress.svelte';
   import Sprite from './Sprite.svelte';
   let { app, view }: { app: App; view: AppView } = $props();
   let text = $state('');
+  let moving = $state(false);
 </script>
 
 <main>
@@ -22,10 +24,12 @@
     {:else}
       <p>Press Enter or tap Run to start.</p>
     {/if}
+    <button type="button" class="new" onclick={() => app.dailyRun()}>{view.saved ? "Start today's dungeon instead" : "Play today's dungeon"}, {view.today}</button>
     {#if view.practice}
       <button type="button" class="new" onclick={() => app.practise()}>Practise for the {view.practice.name} in a safe room</button>
     {/if}
     {#if view.stars > 0}<p class="stars"><span class="star"><Sprite name="star" /></span>{view.stars} {view.stars === 1 ? 'star' : 'stars'} banked. More files and relics can turn up.</p>{/if}
+    {#if view.update}<p>A new version is ready. <button type="button" class="new" onclick={() => app.applyUpdate()}>Update now</button></p>{/if}
     {#if view.notice}<p class="notice" role="status">{view.notice.replaceAll('`', '')}</p>{/if}
   </div>
 
@@ -38,7 +42,13 @@
       </label>
     {/each}
   </fieldset>
+  <div class="foot">
+    <button type="button" aria-pressed={!view.sound} onclick={() => app.setSound(!view.sound)}>Mute</button>
+    <button type="button" onclick={() => (moving = true)}>Move your progress</button>
+  </div>
 </main>
+
+{#if moving}<Progress {app} onclose={() => (moving = false)} />{/if}
 
 <style>
   main {
@@ -100,6 +110,22 @@
     padding: 0 14px;
     border: 2px solid var(--line);
     background: var(--slab);
+  }
+  .foot {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0 16px;
+  }
+  .foot button {
+    min-height: 44px;
+    padding: 0 8px;
+    border: 0;
+    background: none;
+    text-decoration: underline;
+  }
+  .foot button[aria-pressed='true'] {
+    color: var(--ember);
   }
   fieldset {
     display: grid;

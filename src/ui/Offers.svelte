@@ -9,7 +9,7 @@
 <section aria-labelledby="floor-title">
   <header>
     <h2 id="floor-title">On the floor</h2>
-    <span>{offers.length > 1 ? 'new files, take one' : 'untracked, yours to take'}</span>
+    <span>{offers.length > 1 ? `new ${offers.some(({ relic }) => relic) ? 'relics' : 'files'}, take one` : 'untracked, yours to take'}</span>
   </header>
   <ul>
     {#each offers as { path, line, relic } (path)}

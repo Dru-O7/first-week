@@ -9,8 +9,8 @@ const files = (dir) =>
     return statSync(path).isDirectory() ? files(path) : [path];
   });
 
-const loaded = files('dist').filter((f) => /\.(html|js|css|woff2|svg|webmanifest)$/.test(f));
-const sizeOf = (f) => (f.endsWith('.woff2') ? statSync(f).size : gzipSync(readFileSync(f)).length);
+const loaded = files('dist').filter((f) => /\.(html|js|css|woff2|svg|png|webmanifest)$/.test(f));
+const sizeOf = (f) => (/\.(woff2|png)$/.test(f) ? statSync(f).size : gzipSync(readFileSync(f)).length);
 const kb = (n) => `${(n / 1024).toFixed(1)} KB`;
 const js = loaded.filter((f) => f.endsWith('.js')).reduce((sum, f) => sum + sizeOf(f), 0);
 const all = loaded.reduce((sum, f) => sum + sizeOf(f), 0);

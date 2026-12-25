@@ -122,6 +122,16 @@ describe('history is damage', () => {
     player.type('git commit --amend -m "again"');
     expect(player.hp).toBe(hurt);
   });
+  test('squashing two commits from one folder earns the same-folder bonus', () => {
+    const player = Player.facing('gremlin', 'SQUASH', 'guided');
+    const files = player.s.files.filter(({ folder }) => folder === 'fire').slice(0, 2);
+    expect(files).toHaveLength(2);
+    for (const { path } of files) player.type(`git add ${path} && git commit -m "${path}"`);
+    const burn = files.reduce((all, file) => all + file.burn, 0);
+    expect(player.hp).toBe(24 - burn);
+    player.type('end').type('git restore --staged . && git stash').type('git reset --soft HEAD~2 && git commit -m "squashed"');
+    expect(player.hp).toBe(24 - Math.ceil(burn * 1.5));
+  });
   test('reverting a revert does not count them twice', () => {
     const player = struck();
     const hurt = player.hp;

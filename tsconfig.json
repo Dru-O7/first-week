@@ -15,7 +15,7 @@
     "isolatedModules": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": ["node", "vite/client", "svelte"]
+    "types": ["node", "vite/client", "svelte", "vite-plugin-pwa/vanillajs"]
   },
   "include": ["src/**/*.ts", "src/**/*.svelte", "tests", "tools", "*.config.ts", "*.config.js"]
 }

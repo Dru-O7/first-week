@@ -31,6 +31,9 @@ function changed(run: RunState): Loose {
   };
 }
 
+/** How many files the next commit would hold. */
+export const stagedIn = (run: RunState): number => changed(run).staged.length;
+
 const withFolders = (paths: readonly string[]): readonly string[] => [...folders(paths), ...paths];
 
 type Candidates = (run: RunState, words: readonly string[]) => readonly string[];

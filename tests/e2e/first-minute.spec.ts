@@ -1,4 +1,8 @@
 import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { encodeRun } from '../../src/app/codec';
+import { hintFor } from '../../src/app/duck';
+import { Player, STRONG, king } from '../fights/helpers';
 import { box, checkScreen, type } from './helpers';
 
 test.beforeEach(async ({ page }) => {
@@ -140,16 +144,12 @@ test('every screen passes axe and fits', async ({ page }) => {
   await expect(page.getByText('room 1/7')).toBeVisible(); // the Slime only comes once
 });
 
-test('a command shows its result within 50 ms on a slow device', async ({ page, isMobile }) => {
-  test.skip(isMobile, 'Measured once');
-  await type(page, 'git init');
-  await type(page, 'git add . && git commit -m "x"');
-  for (const line of ['git switch gremlin-nest', 'git add fire/', 'git clean -f']) await type(page, line);
-  await expect(page.getByRole('button', { name: 'End turn' })).toBeVisible();
+/** The middle one of five commands' times, from Enter to a finished layout, on a processor slowed down four times. */
+async function typicalTime(page: Page, lines: readonly string[]): Promise<number> {
   const client = await page.context().newCDPSession(page);
   await client.send('Emulation.setCPUThrottlingRate', { rate: 4 });
   const times: number[] = [];
-  for (const line of ['git add .', 'git restore --staged .', 'git add fire/', 'git restore --staged .', 'git add .']) {
+  for (const line of lines) {
     await box(page).fill(line);
     times.push(
       await page.evaluate(() => {
@@ -164,5 +164,27 @@ test('a command shows its result within 50 ms on a slow device', async ({ page, 
     );
   }
   times.sort((a, b) => a - b);
-  expect(times[2] ?? Infinity).toBeLessThan(50);
+  console.log(`      ${times.map((ms) => ms.toFixed(0)).join(', ')} ms`);
+  return times[2] ?? Infinity;
+}
+
+test('a command shows its result within 50 ms on a slow device', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'Measured once');
+  await type(page, 'git init');
+  await type(page, 'git add . && git commit -m "x"');
+  for (const line of ['git switch gremlin-nest', 'git add fire/', 'git clean -f']) await type(page, line);
+  await expect(page.getByRole('button', { name: 'End turn' })).toBeVisible();
+  expect(await typicalTime(page, ['git add .', 'git restore --staged .', 'git add fire/', 'git restore --staged .', 'git add .'])).toBeLessThan(50);
+});
+
+test('so does one late in the longest fight', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'Measured once');
+  const player = Player.in(king, { act: 2, mode: 'guided', seed: 'A', files: STRONG });
+  for (let i = 0; i < 200 && player.state.phase.kind === 'fight' && player.fight.turn < 9; i += 1) player.type(hintFor(player.state)?.command ?? 'end');
+  expect(player.state.phase.kind).toBe('fight');
+  await page.addInitScript((run) => localStorage.setItem('detached-head/run', run), encodeRun({ state: player.state, commands: [] }));
+  await page.reload();
+  await box(page).press('Enter');
+  await expect(page.getByRole('button', { name: 'End turn' })).toBeVisible();
+  expect(await typicalTime(page, ['git status', 'git switch -c slow', 'git commit --allow-empty -m "one more"', 'git log --oneline', 'git reflog'])).toBeLessThan(50);
 });

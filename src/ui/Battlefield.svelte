@@ -1,9 +1,10 @@
 <script lang="ts">
   import { fade } from 'svelte/transition';
+  import { LANDING, arrivals, cascadeStep } from '../app/index';
   import type { AppView, GraphNode, Scene } from '../app/index';
   import Sprite from './Sprite.svelte';
   import { isSprite, spritePath } from './sprites';
-  import { time } from './ui.svelte';
+  import { time, wait } from './ui.svelte';
 
   let { scene, events, beat, ondoor }: { scene: Scene; events: AppView['events']; beat: number; ondoor: (branch: string) => void } = $props();
 
@@ -75,7 +76,8 @@
           const at = nodes.find((node) => node.refs.includes(enemy.branch));
           const [tipX, tipY] = [at ? xOf(at) : left - 34, at ? yOf(at) : ground];
           const now = events.flatMap((event) => ('enemy' in event && event.enemy === i ? [event] : []));
-          const total = (type: 'hit' | 'healed'): number => now.reduce((sum, event) => sum + (event.type === 'hit' && type === 'hit' ? event.damage : event.type === 'healed' && type === 'healed' ? event.amount : 0), 0);
+          const hits = now.flatMap((event) => (event.type === 'hit' ? [{ damage: event.damage, at: landsAt(event.commit) + LANDING }] : []));
+          const healed = now.reduce((sum, event) => sum + (event.type === 'healed' ? event.amount : 0), 0);
           const did = (type: string): boolean => now.some((event) => event.type === type);
           const x = crowd ? left + (shownColumns - 1) * stepX + crowdGap : tipX + reach;
           // On a phone HEAD's label can reach the enemy in the lane below it, so that one stands a little lower.
@@ -84,7 +86,8 @@
           return {
             enemy, x, y,
             path: crowd ? crowdPath(at, tipX, tipY, x, y + 8 * zoom) : `M${tipX} ${tipY}H${x + 16 * zoom}`,
-            damage: total('hit'), healed: total('healed') + (did('regrown') ? enemy.maxHp : 0),
+            hits, damage: hits.reduce((sum, { damage }) => sum + damage, 0), last: Math.max(LANDING, ...hits.map(({ at }) => at)),
+            healed: healed + (did('regrown') ? enemy.maxHp : 0),
             strikes: did('strike'), falls: did('beaten') || did('regrown'), gone: enemy.beaten && !did('beaten'),
           };
         })
@@ -97,6 +100,17 @@
     const turn = toX - (narrow ? 26 : 44);
     return blocked ? `M${x} ${y}L${x + stepX / 2} ${y + 52}H${turn}L${toX - 6} ${toY}` : `M${x} ${y}H${turn}L${toX - 6} ${toY}`;
   }
+
+  // A merge brings in several commits. They land one after another, and each one does its own damage.
+  const joined = $derived(arrivals(events));
+  const landsAt = (commit: string): number => (joined.length > 1 ? Math.max(0, joined.indexOf(commit)) * cascadeStep(joined.length) : 0);
+
+  // Commits that a rewind takes away fade from the newest to the oldest, the way they came.
+  let newest = 0;
+  $effect(() => {
+    newest = scene.graph.nodes.length - 1;
+  });
+  const goAway = (element: Element, node: GraphNode): ReturnType<typeof fade> => fade(element, { duration: time(200), delay: time(Math.min(300, Math.max(0, newest - node.column) * 60)) });
 
   const landed = $derived(events.flatMap((event) => (event.type === 'landed' ? event.commits : [])));
   const shout = $derived(landed.findLast((commit) => !commit.byEnemy)?.message.split('\n')[0] ?? null);
@@ -151,8 +165,8 @@
     {/each}
     {#each spots as { enemy, path, gone } (enemy.branch)}{#if !gone}<path class="link door-link" d={path} />{/if}{/each}
     {#each nodes as node (node.id)}
-      <g class="moves" style:transform="translate({xOf(node)}px,{yOf(node)}px)" out:fade={{ duration: time(200) }}>
-        <g class={{ drop: landed.some((commit) => commit.id === node.id) }}>
+      <g class="moves" style:transform="translate({xOf(node)}px,{yOf(node)}px)" out:goAway={node}>
+        <g class={{ drop: landed.some((commit) => commit.id === node.id), hop: joined.length > 1 && joined.includes(node.id) && !landed.some((commit) => commit.id === node.id) }} style:animation-delay="{wait(landsAt(node.id))}ms">
           <rect class={['commit', { enemy: node.byEnemy, head: node.isHead }]} x="-8" y="-8" width="16" height="16" />
           <text class="id" y="26" text-anchor="middle">{node.short}</text>
           {#if refLabel(node)}<text class={['ref', { here: node.isHead }]} x={labelX(node)} y="43" text-anchor={node.column === hidden || atStart(node) ? 'start' : 'middle'}>{refLabel(node)}</text>{/if}
@@ -169,13 +183,16 @@
     {/if}
   </svg>
 
-  {#each spots as { enemy, x, y, damage, healed, strikes, falls, gone } (enemy.branch)}
+  {#each spots as { enemy, x, y, hits, damage, last, healed, strikes, falls, gone } (enemy.branch)}
     <div class="spot" style:transform="translate({x}px,{y}px)">
       {#key beat}
-        <div class={[enemy.id, { shaken: damage > 0, lunges: strikes, fallen: falls && enemy.beaten, gone }]}>
+        <div class={[enemy.id, { shaken: damage > 0, lunges: strikes, fallen: falls && enemy.beaten, gone }]} style:animation-delay="{wait(damage > 0 ? (falls && enemy.beaten ? last + 200 : last) : 0)}ms">
           <Sprite name={isSprite(enemy.id) ? enemy.id : 'mask'} size={zoom} />
         </div>
-        {#if damage > 0}<span class="number hit" aria-hidden="true">-{damage}</span>{/if}
+        {#if hits.length > 1}
+          {#each hits as hit, i (i)}<span class={['number', 'hit', 'part', { other: i % 2 === 1 }]} style:animation-delay="{wait(hit.at)}ms" aria-hidden="true">-{hit.damage}</span>{/each}
+        {/if}
+        {#if damage > 0}<span class="number hit" style:animation-delay="{wait(hits.length > 1 ? last + 200 : last)}ms" aria-hidden="true">-{damage}</span>{/if}
         {#if healed > 0}<span class="number heal" aria-hidden="true">+{healed}</span>{/if}
       {/key}
       {#if crowd}<span class="tag">{#if enemy.locked}<Sprite name="lock" />{/if}{enemy.branch}</span>{/if}
@@ -252,7 +269,10 @@
     color: var(--bone);
   }
   .drop {
-    animation: drop 240ms cubic-bezier(0.3, 0, 0.6, 1);
+    animation: drop 240ms cubic-bezier(0.3, 0, 0.6, 1) backwards;
+  }
+  .hop {
+    animation: hop 240ms ease-in;
   }
   .floating {
     animation: bob 1.6s ease-in-out infinite;
@@ -264,13 +284,13 @@
     transition: transform 200ms ease-out;
   }
   .shaken {
-    animation: shake 200ms 300ms steps(4);
+    animation: shake 200ms steps(4);
   }
   .lunges {
     animation: lunge 260ms ease-in-out;
   }
   .fallen {
-    animation: fall 400ms 500ms ease-in both;
+    animation: fall 400ms ease-in both;
   }
   .gone {
     opacity: 0.2;
@@ -296,6 +316,14 @@
   }
   .hit {
     color: var(--bug);
+  }
+  .part {
+    left: 10%;
+    font-size: 22px;
+    animation-duration: 500ms;
+  }
+  .part.other {
+    left: 90%;
   }
   .heal {
     color: var(--moss);
@@ -355,6 +383,11 @@
       opacity: 0;
     }
   }
+  @keyframes hop {
+    30% {
+      transform: translateY(-16px);
+    }
+  }
   @keyframes bob {
     0%,
     100% {
@@ -407,6 +440,11 @@
       opacity: 1;
     }
   }
+  @keyframes show {
+    from {
+      opacity: 0;
+    }
+  }
   @keyframes appear {
     0%,
     80% {
@@ -418,7 +456,10 @@
     .spot {
       transition: none;
     }
-    .drop,
+    .drop {
+      animation: show 80ms linear;
+    }
+    .hop,
     .floating,
     .shaken,
     .lunges {
@@ -430,6 +471,9 @@
     .fallen {
       animation: none;
       opacity: 0.25;
+    }
+    .part {
+      display: none;
     }
     .number,
     .shout span {

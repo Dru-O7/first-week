@@ -11,6 +11,10 @@
     <input type="checkbox" checked={view.textView} onchange={(event) => app.setTextView(event.currentTarget.checked)} />
     Show the battlefield as text
   </label>
+  <label>
+    <input type="checkbox" checked={view.sound} onchange={(event) => app.setSound(event.currentTarget.checked)} />
+    Sound
+  </label>
   <div class="buttons">
     <button type="button" onclick={() => app.leave()}>Leave to the title screen</button>
     <button type="button" onclick={async () => (copied = await app.copyReport())}>Copy bug report</button>

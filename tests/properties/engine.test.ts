@@ -57,6 +57,7 @@ describe('the engine', () => {
       fc.string(),
       fc.constantFrom('git', '&&', '--', '-', '-m', '-am', '--abort', 'HEAD~', 'HEAD@{0}', '@{-1}', '^', '.', '..', '__proto__', 'constructor', 'fire/a', 'main'),
       fc.constantFrom('add', 'commit', 'switch', 'checkout', 'merge', 'revert', 'reset', 'log', 'diff', 'show', 'branch', 'restore', 'rm', 'clean', 'push', 'stash', 'pop', 'stash@{0}'),
+      fc.constantFrom('cherry-pick', 'rebase', '--onto', '--continue', '--skip', 'fetch', 'pull', '--rebase', 'origin', 'origin/main', 'tag', '-a', 'reflog', '--soft', '--amend', '--detach', 'HEAD~2'),
     );
     await fc.assert(
       fc.property(fc.array(word, { maxLength: 7 }), (words) => {

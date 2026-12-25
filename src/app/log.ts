@@ -103,7 +103,10 @@ const TELL: { readonly [T in GameEvent['type']]: Tell<T> } = {
   rewound: () => [game('The reflog charm crumbles. You are back at the start of this fight.')],
   puzzle: ({ id }) => [game(CONTENT.puzzles[id]?.kind === 'incident' ? 'Something is broken in here. Nothing can hurt you.' : 'A safe room, with something to learn.')],
   solved: ({ learned }) => [game(learned ? 'That\'s it. You won\'t need this lesson again.' : 'Fixed. Something was hidden here.')],
-  reward: ({ paths }) => [game(paths.length === 1 ? 'Something lies on the floor.' : 'Three new files lie on the floor. Take one.')],
+  reward: ({ paths }) => {
+    if (paths.length === 1) return [game('Something lies on the floor.')];
+    return [game(paths.some((path) => path.startsWith('relics/')) ? 'Two relics lie on the floor. Take one.' : 'New files lie on the floor. Take one.')];
+  },
   took: ({ path, line }) => [game(path.startsWith('relics/') ? `You carry a new relic: ${line}.` : `${path} (${line}) joins your deck.`)],
   skipped: () => [game('You leave it all on the floor.')],
   camp: () => [game('You reach a camp. There is a connection to origin here.')],
@@ -114,6 +117,7 @@ const TELL: { readonly [T in GameEvent['type']]: Tell<T> } = {
   practised: silent,
   undone: ({ line }) => [game(`Undid: ${line}`)],
   landed: silent,
+  arrived: silent,
   unmasked: silent,
   'turn-ended': silent,
   drawn: silent,

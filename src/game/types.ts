@@ -333,6 +333,7 @@ export type GameEvent =
   | { readonly type: 'secret'; readonly line: string; readonly secret: Secret }
   | { readonly type: 'landed'; readonly commits: readonly { readonly id: CommitId; readonly message: string; readonly bugs: number; readonly byEnemy: boolean }[] }
   | { readonly type: 'hit'; readonly enemy: number; readonly commit: CommitId; readonly damage: number }
+  | { readonly type: 'arrived'; readonly enemy: number; readonly commits: readonly CommitId[] } // new on the enemy's branch, oldest first
   | { readonly type: 'healed'; readonly enemy: number; readonly amount: number }
   | { readonly type: 'block'; readonly amount: number }
   | { readonly type: 'chill'; readonly enemy: number; readonly amount: number }

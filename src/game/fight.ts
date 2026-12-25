@@ -267,6 +267,7 @@ function settleEnemy(fight: FightState, after: Repo, enemy: EnemyState, at: numb
 
   const known = new Set(reachable(before, ...tipOf(before, enemy.branch)).map(({ id }) => id));
   const arrived = reachable(after, ...tipOf(after, enemy.branch)).map(({ id }) => id).filter((id) => !known.has(id));
+  if (arrived.length > 0) events.push({ type: 'arrived', enemy: at, commits: arrived });
   const chill = oneTimeEffect(after, arrived, 'chill', enemy.chillSeen);
   if (chill.amount > 0) events.push({ type: 'chill', enemy: at, amount: chill.amount });
 

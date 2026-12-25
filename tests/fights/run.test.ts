@@ -66,6 +66,15 @@ describe('the act plan', () => {
     expect(again).not.toContain('bat-cave');
     expect(again).not.toContain('mossy-camp');
   });
+  test('stays the same whatever happens in the rooms before it', () => {
+    const ahead = (learned: readonly string[]): unknown => {
+      const player = Player.in(boss, { mode: 'guided', start: { ...VETERAN, learned } });
+      for (let i = 0; i < 300 && player.state.act === 0; i += 1) player.type(hintFor(player.state)?.command ?? 'end');
+      return player.state.act === 1 ? player.state.plan : null;
+    };
+    expect(ahead([])).toEqual(ahead(VETERAN.learned));
+    expect(ahead([])).not.toBeNull();
+  });
   test('depends on the seed alone', () => {
     const one = new Player('SEED', 'guided');
     const two = new Player('SEED', 'hard', VETERAN);
@@ -156,6 +165,14 @@ describe('relics', () => {
     player.type('git add .');
     expect(relicsOf(player.state.map)).toHaveLength(1);
     expect(starsOf(player.state.map).total).toBe(1);
+  });
+  test('banked stars put a later one beside a starting one, and only one can be taken', () => {
+    const player = Player.in(chest, { start: { ...VETERAN, stars: 40 } });
+    const stars = player.s.offers.map(({ path }) => CONTENT.relics[path.slice('relics/'.length)]?.stars ?? -1);
+    expect(stars).toEqual([0, expect.toSatisfy((needed: number) => needed > 0)]);
+    expect(whys(player.type('git add .').events)).toEqual(['one-only']);
+    player.type(`git add ${player.s.offers[1]?.path ?? ''}`);
+    expect(relicsOf(player.state.map)).toHaveLength(1);
   });
   test('.gitignore keeps bugs out of git add', () => {
     const player = Player.in(fightWith('gremlin'), { relics: ['gitignore'] }).type('end');

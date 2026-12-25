@@ -1,4 +1,6 @@
 import type { Ports } from '../app/index';
+import { sound } from './sound';
+import { updates } from './updates';
 
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -57,4 +59,6 @@ const seeds: Ports['seeds'] = {
   },
 };
 
-export const browserPorts: Ports = { storage, clipboard, lock, seeds };
+const clock: Ports['clock'] = { now: () => new Date() };
+
+export const browserPorts: Ports = { storage, clipboard, lock, seeds, sound, clock, updates };

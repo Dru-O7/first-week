@@ -262,15 +262,19 @@ const Profile = v.object({
   learned: v.optional(list(puzzleId), []),
   losses: v.optional(list(v.tuple([enemyId, count])), []), // in a row, per enemy
   metSlime: v.optional(v.boolean(), false),
+  sound: v.optional(v.boolean(), true),
 });
 export type Profile = v.InferOutput<typeof Profile>;
 
 export const NEW_PROFILE: Profile = {
-  version: PROFILE_VERSION, mode: 'guided', textView: false, usage: [], stars: 0, learned: [], losses: [], metSlime: false,
+  version: PROFILE_VERSION, mode: 'guided', textView: false, usage: [], stars: 0, learned: [], losses: [], metSlime: false, sound: true,
 };
+
+export const MAX_PROFILE = 64 * 1024; // bytes
 
 export function decodeProfile(saved: string): Profile | null {
   try {
+    if (new TextEncoder().encode(saved).length > MAX_PROFILE) return null;
     const parsed = v.safeParse(Profile, JSON.parse(saved));
     return parsed.success ? parsed.output : null;
   } catch {

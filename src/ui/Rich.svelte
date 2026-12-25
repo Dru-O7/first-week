@@ -5,7 +5,7 @@
 </script>
 
 <!-- One line on purpose: spaces between the pieces would show. -->
-{#each piecesOf(text) as piece, i (i)}{#if piece.kind === 'code'}<code>{piece.text}</code>{:else if piece.kind === 'word'}<button type="button" onclick={() => (ui.word = piece.word)}>{piece.text}</button>{:else}{piece.text}{/if}{/each}
+{#each piecesOf(text) as piece, i (i)}{#if piece.kind === 'code'}<code>{piece.text}</code>{:else if piece.kind === 'word'}<button type="button" class="word" onclick={() => (ui.word = piece.word)}>{piece.text}</button>{:else}{piece.text}{/if}{/each}
 
 <style>
   code {

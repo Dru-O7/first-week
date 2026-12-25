@@ -3,7 +3,8 @@
   import Rich from './Rich.svelte';
   import Sprite from './Sprite.svelte';
   import { isSprite } from './sprites';
-  let { ending, onagain }: { ending: Ending; onagain: () => void } = $props();
+  let { ending, onagain, oncopy }: { ending: Ending; onagain: () => void; oncopy: (text: string) => Promise<boolean> } = $props();
+  let copied = $state<boolean | null>(null);
   const title = $derived({ won: `${ending.release?.tag ?? 'Your run'} is out`, lost: 'You fell', practised: "You're ready" }[ending.kind]);
 </script>
 
@@ -17,6 +18,13 @@
     {#if ending.lostStars > 0}<p class="stars"><Sprite name="star" />{ending.lostStars === 1 ? '1 star was never pushed, so it is' : `${ending.lostStars} stars were never pushed, so they are`} lost.</p>{/if}
   </div>
   <button type="button" onclick={onagain}>Start another run</button>
+  {#if ending.result !== null}
+    <div class="share">
+      <pre>{ending.result}</pre>
+      <button type="button" class="second" onclick={async () => (copied = await oncopy(ending.result ?? ''))}>Copy result</button>
+      <span role="status">{copied === null ? '' : copied ? 'Copied.' : "This browser didn't allow copying."}</span>
+    </div>
+  {/if}
   {#if ending.commits.length > 0}
     <h2>Your run, as Git would log it</h2>
     <ol>
@@ -65,6 +73,23 @@
     border: 0;
     background: var(--ember);
     color: var(--night);
+  }
+  .share {
+    display: grid;
+    justify-items: start;
+    gap: 8px;
+    max-width: 100%;
+  }
+  pre {
+    margin: 0;
+    font: inherit;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .second {
+    border: 2px solid var(--line);
+    background: var(--night);
+    color: var(--bone);
   }
   ol {
     margin: 0;

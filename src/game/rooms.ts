@@ -52,9 +52,9 @@ export function beginFight(content: Content, core: RunCore, enemy: EnemyId): Ste
 }
 
 function openPuzzle(content: Content, core: RunCore, id: PuzzleId): Step {
-  const [, map] = pickSome(core.streams.map, [0, 1], 1);
+  // The roll is read, not used up. Otherwise the next act would depend on which lessons a player still needs.
   const puzzle = startPuzzle(content, id, core.streams.map);
-  return moved({ ...core, streams: { ...core.streams, map }, phase: { kind: 'puzzle', puzzle } }, [{ type: 'puzzle', id }]);
+  return moved({ ...core, phase: { kind: 'puzzle', puzzle } }, [{ type: 'puzzle', id }]);
 }
 
 /** A lesson waits in front of an enemy that needs something the player hasn't learned. */
@@ -133,12 +133,14 @@ function offerFiles(content: Content, core: RunCore): Step {
   return offer(content, core, files, rewards);
 }
 
+/** One relic to take. Later relics come beside a starting one, so having them never makes the starting ones rarer. */
 export function offerRelic(content: Content, core: RunCore): Step {
   const owned = relicsOf(core.map);
   const open = Object.values(content.relics).filter(({ id, stars }) => stars <= core.start.stars && !owned.includes(id));
   if (open.length === 0) return offerFiles(content, core);
-  const [relics, rewards] = pickSome(core.streams.rewards, open, 1);
-  return offer(content, core, relics.map(({ id, name }) => ({ path: relicPath(id), line: name })), rewards);
+  const [first, streams] = pickSome(core.streams.rewards, open.filter(({ stars }) => stars === 0), 1);
+  const [later, rewards] = pickSome(streams, open.filter(({ stars }) => stars > 0), 1);
+  return offer(content, core, [...first, ...later].map(({ id, name }) => ({ path: relicPath(id), line: name })), rewards);
 }
 
 /** Takes one of the things on the floor, or none, and moves on. */

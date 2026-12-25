@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { encodeRun } from '../../src/app/codec';
-import { Player, act2, act3, king, tagged } from '../fights/helpers';
+import { Player, STRONG, act2, act3, king, tagged } from '../fights/helpers';
 import { box, checkScreen, type } from './helpers';
 
 const phase = async (page: Page): Promise<string> => {
@@ -64,12 +64,11 @@ async function resume(page: Page, player: Player): Promise<void> {
 }
 
 const hydra = Player.in({ kind: 'boss', branch: 'hydra-lake', enemy: 'hydra' }, { act: 1, mode: 'guided' });
-const strong = [{ path: 'fire/meteor', line: 'burn 8' }, { path: 'fire/comet', line: 'burn 7' }, { path: 'fire/lava', line: 'burn 7' }, { path: 'guard/bastion', line: 'block 8' }, { path: 'guard/tower', line: 'block 8' }];
 const FIGHTS: readonly (readonly [string, Player, string])[] = [
   ...(['bats', 'reaper', 'saboteur', 'knight'] as const).map((enemy) => [enemy, act2(enemy, { mode: 'guided' }), 'reward'] as const),
   ['hydra', hydra, 'fork'],
   ...(['magpie', 'tide', 'spaghetti', 'pruner'] as const).map((enemy) => [enemy, act3(enemy, { mode: 'guided' }), 'reward'] as const),
-  ['king', Player.in(king, { act: 2, mode: 'guided', seed: 'A', files: strong }), 'release'],
+  ['king', Player.in(king, { act: 2, mode: 'guided', seed: 'A', files: STRONG }), 'release'],
 ];
 
 for (const [enemy, player, end] of FIGHTS) {

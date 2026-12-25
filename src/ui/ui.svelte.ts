@@ -5,7 +5,14 @@ import type { FileFact } from '../app/index';
 export const ui = $state<{ word: string | null; touch: boolean }>({ word: null, touch: false });
 
 export const reducedMotion = (): boolean => matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** For delays: with reduced motion nothing waits for its turn. */
+export const wait = (ms: number): number => (reducedMotion() ? 0 : ms);
 export const time = (ms: number): number => (reducedMotion() ? Math.min(ms, 80) : ms);
+
+/** Ends whatever is still moving. The next command shouldn't have to wait for the last one. */
+export function finishAnimations(): void {
+  for (const animation of document.getAnimations()) if (animation.effect?.getTiming().iterations !== Infinity) animation.finish();
+}
 
 export interface CardLook {
   readonly sprite: SpriteName;

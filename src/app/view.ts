@@ -1,5 +1,6 @@
 import { CONTENT, ROOM_NAMES, ROOM_TEXT, describeMove, explainDeath, strikeEffect } from '../content/index';
 import type { MoveText } from '../content/index';
+import { resultOf } from './daily';
 import { FOCUS, MAX_CHANGED, MODES, REST, canUndo, currentBranch, fightSituation, goalRepo, headId, reachable, relicDef, relicsOf, situationOf, starsOf } from '../game/index';
 import type { CommitForecast, CommitId, FightState, FileFact, GoalFact, Intent, LoggedCommit, Mode, Repo, Room, RunState, Situation } from '../game/index';
 
@@ -105,6 +106,7 @@ export interface Ending {
   readonly enemy: string | null;
   readonly commits: readonly LoggedCommit[];
   readonly beaten: number;
+  readonly result: string | null; // what a daily run is worth telling others
   readonly release: { readonly tag: string; readonly id: CommitId; readonly message: string } | null; // the commit that ends a finished run
 }
 
@@ -259,7 +261,7 @@ function sceneOf(run: RunState): Scene {
 function endingOf(run: RunState): Ending | null {
   const { phase, commits } = run;
   const { total, pushed } = starsOf(run.map);
-  const base = { commits, act: run.act + 1, beaten: run.beaten.length, enemy: null, lostStars: 0, release: null };
+  const base = { commits, act: run.act + 1, beaten: run.beaten.length, enemy: null, lostStars: 0, release: null, result: resultOf(run) };
   if (phase.kind === 'practised') return { ...base, kind: 'practised', why: ['You have used every command that beats this enemy.'] };
   if (phase.kind === 'cleared') {
     const id = headId(run.map);

@@ -66,8 +66,9 @@
     overflow-wrap: anywhere;
   }
   .more {
+    min-height: 44px;
+    margin-block: -11px; /* a full-size target in the space of a line */
     justify-self: start;
-    min-height: 24px;
     padding: 0;
     border: 0;
     background: none;

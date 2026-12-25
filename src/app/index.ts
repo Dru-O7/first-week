@@ -1,5 +1,7 @@
 export { App, MODE_LIST } from './controller';
 export type { AppView, DuckView, Price } from './controller';
+export { LANDING, arrivals, cascadeStep } from './cues';
+export type { Cue, SoundName } from './cues';
 export type { Completion } from './lookups';
 export type { LogEntry } from './log';
 export type { Ports } from './ports';
