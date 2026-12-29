@@ -283,14 +283,16 @@ export function type(game: Game, line: string): Game {
   const reworded = command === 'commit' && historyOf(before, lastCommit(before)?.id).size === historyOf(repo, lastCommit(repo)?.id).size && now?.length === was?.length;
   if (!wasted && reworded) return { ...base, hints: 0, said: priya('calm', whyNot(task, before, repo, command)) };
   if (!wasted) return guided({ ...base, hints: 0 }, task);
-  const settled: Game = { ...base, repo: stuck ? begin(task.start) : repo, hints: 0 };
+  // A task that only looks needs its files as they were. Once a command changed them, there would be nothing left to see.
+  const reset = stuck || (task.look !== undefined && !same);
+  const settled: Game = { ...base, repo: reset ? begin(task.start) : repo, hints: 0 };
   const why = whyNot(task, before, repo, command);
-  const back = stuck ? ' I put the files back, so try again.' : '';
+  const back = reset ? ' I put the files back, so try again.' : '';
   if (task.teaches) return { ...settled, said: priya('calm', why + back) };
   const patience = game.patience - 1;
   const hurt: Game = { ...settled, patience, stumbled: stumble(game, skillIn(was?.[0])) };
   if (patience <= 0) return { ...hurt, skills: learn(hurt, task, false), screen: 'sent-home' };
-  const cost = stuck ? ' I put the files back, and it cost one coffee.' : ' It cost Maya one coffee.';
+  const cost = reset ? ' I put the files back, and it cost one coffee.' : ' It cost Maya one coffee.';
   return { ...hurt, said: priya('worried', why + cost) };
 }
 

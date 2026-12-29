@@ -4,6 +4,8 @@ import { isAct, siteAt, urlOf } from '../../src/github/site';
 import { PATIENCE, click, edit, flip, hint, keep, known, learned, load, newGame, nextStep, nextTask, offered, openDay, restartDay, save, skipTo, startDay, taskOf, type } from '../../src/game';
 import type { Game } from '../../src/game';
 import { DAYS, LEVELS, PRACTICE, SKILLS, isList, isTyped, namesFor, taskFor } from '../../src/tasks';
+import { keyOf } from '../../src/plan';
+import { begin } from '../../src/setup';
 import type { Step, TaskId } from '../../src/tasks';
 
 const NEW: readonly TaskId[] = DAYS.flatMap(({ steps }) => steps.filter((step) => step !== 'practice'));
@@ -450,6 +452,101 @@ describe('what a review found', () => {
       const game = type(reach(id), wrong);
       expect(game, wrong).toMatchObject({ screen: 'task', patience: PATIENCE, said: { text: "That's the right command, but it showed something else. Look at the goal again." } });
       expect(type(game, right).screen, right).toBe('solved');
+    }
+  });
+  test('changing the file on a task that only looks puts it back, so the task can still be solved', () => {
+    for (const [id, coffee] of [['diff', 0], ['practice-diff', 1]] as const) {
+      const game = reach(id);
+      const page = Object.keys(game.repo.folder)[0] ?? '';
+      for (const wrong of [`git restore ${page}`, `git add ${page}`, 'git add .']) {
+        const after = type(game, wrong);
+        expect(after, `${id}: ${wrong}`).toMatchObject({ screen: 'task', patience: PATIENCE - coffee, repo: game.repo, said: { text: expect.stringContaining('I put the files back') as string } });
+        expect(type(after, 'git diff').screen, `${id}: ${wrong}, then git diff`).toBe('solved');
+      }
+    }
+  });
+  test('on every task of a day that only looks, its answer still works after a command that changed something', () => {
+    const looks = NEW.filter((id) => taskFor(id, namesFor(0)).look !== undefined);
+    expect(looks.length).toBeGreaterThan(0);
+    for (const id of looks) {
+      const game = reach(id);
+      let tried = 0;
+      for (const wrong of ['git add .', 'git commit -m "Oops"', 'git switch -c oops']) {
+        const after = type(game, wrong);
+        if (after.shown?.kind !== 'done') continue;
+        tried += 1;
+        expect(after.repo, `${id}: ${wrong}`).toEqual(game.repo);
+        expect(taskOf(after).solution.reduce(play, after).screen, `${id}: ${wrong}, then the answer`).toBe('solved');
+      }
+      expect(tried, `${id}: no command got as far as running`).toBeGreaterThan(0);
+    }
+  });
+  test('on a task that only looks, other looks, refused commands and commands that change nothing never put the files back', () => {
+    for (const [id, coffee] of [['diff', 0], ['practice-diff', 1]] as const) {
+      const game = reach(id);
+      for (const look of ['git status', 'git log']) {
+        const after = type(game, look);
+        expect(after, `${id}: ${look}`).toMatchObject({ screen: 'task', patience: PATIENCE, repo: game.repo, said: null });
+        expect(type(after, 'git diff').screen, `${id}: ${look}, then git diff`).toBe('solved');
+      }
+      for (const refused of ['git commit -m "x"', 'git push', 'git rm nope.html']) {
+        const after = type(game, refused);
+        expect(after.shown?.kind, `${id}: ${refused}`).toBe('refused');
+        expect(after, `${id}: ${refused}`).toMatchObject({ screen: 'task', patience: PATIENCE, repo: game.repo });
+        expect(after.said?.text ?? '', `${id}: ${refused}`).not.toContain('I put the files back');
+      }
+      // `git init` again, or a switch to the branch we are on, is a real command that changes nothing.
+      for (const idle of ['git init', 'git switch main']) {
+        const after = type(game, idle);
+        expect(after, `${id}: ${idle}`).toMatchObject({ screen: 'task', patience: PATIENCE - coffee, repo: { folder: game.repo.folder, staged: game.repo.staged } });
+        expect(after.said?.text, `${id}: ${idle}`).toBe(`That's a real command, but this time we only need a look.${coffee ? ' It cost Maya one coffee.' : ''}`);
+        expect(type(after, 'git diff').screen, `${id}: ${idle}, then git diff`).toBe('solved');
+      }
+    }
+    // Nothing to stage on a clean folder, so nothing to put back.
+    const log = type(reach('log'), 'git add .');
+    expect(log).toMatchObject({ screen: 'task', said: { text: "That's a real command, but this time we only need a look." } });
+    expect(type(log, 'git log').screen).toBe('solved');
+  });
+  test('each wrong change on a task that only looks costs one more coffee and puts the files back again', () => {
+    const game = reach('practice-diff');
+    const page = Object.keys(game.repo.folder)[0] ?? '';
+    let now = game;
+    for (const [i, wrong] of ['git add .', 'git branch oops', 'git switch -c other', `git restore ${page}`].entries()) {
+      now = type(now, wrong);
+      expect(now, wrong).toMatchObject({ screen: 'task', patience: PATIENCE - i - 1, hints: 0, repo: game.repo, said: { text: "That's a real command, but this time we only need a look. I put the files back, and it cost one coffee." } });
+    }
+    expect(hint(hint(now)).said?.fix).toBe('git diff');
+    expect(type(now, 'git diff')).toMatchObject({ screen: 'solved', patience: PATIENCE - 4 });
+  });
+  test('the last coffee spent on a change during a task that only looks still sends the player home', () => {
+    for (const wrong of ['git add .', 'git init']) {
+      const after = type({ ...reach('practice-diff'), patience: 1 }, wrong);
+      expect(after, wrong).toMatchObject({ screen: 'sent-home', patience: 0 });
+    }
+  });
+  test('every practice task that only looks, on every turn, can still be solved after a command that changed something', () => {
+    const dayOfLook: Partial<Record<TaskId, number>> = { 'practice-status': 0, 'practice-diff': 0, 'practice-log': 0, 'practice-diff-staged': 4, 'practice-graph': 4, 'practice-show': 4, 'practice-blame': 6, 'practice-reflog': 6 };
+    const looks = PRACTICE.filter((id) => taskFor(id, namesFor(0)).look !== undefined);
+    expect([...looks].sort()).toEqual(Object.keys(dayOfLook).sort());
+    for (const id of looks) {
+      for (let turn = 0; turn < 6; turn += 1) {
+        const day = STARTS[dayOfLook[id] ?? 0] as Game;
+        const placed: Game = { ...day, turn, task: id, screen: 'task' };
+        const game: Game = { ...placed, repo: begin(taskOf(placed).start) };
+        let reset = 0;
+        for (const wrong of ['git add .', 'git commit -m "Oops"', 'git switch -c oops', 'git stash', 'git restore --staged .', 'git reset --hard HEAD~1']) {
+          const after = type(game, wrong);
+          if (after.shown?.kind !== 'done') continue;
+          const back = after.said?.text.includes('I put the files back') ?? false;
+          if (back) reset += 1;
+          expect(after.patience, `${id}, turn ${turn}: ${wrong}`).toBe(PATIENCE - 1);
+          if (back) expect(after.repo, `${id}, turn ${turn}: ${wrong}`).toEqual(game.repo);
+          else expect(keyOf(after.repo), `${id}, turn ${turn}: ${wrong}`).toBe(keyOf(game.repo));
+          expect(taskOf(after).solution.reduce(play, after).screen, `${id}, turn ${turn}: ${wrong}, then the answer`).toBe('solved');
+        }
+        expect(reset, `${id}, turn ${turn}`).toBeGreaterThan(0);
+      }
     }
   });
   test('longer ways that are right cost no coffee', () => {
